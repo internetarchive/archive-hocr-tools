@@ -66,6 +66,7 @@ import importlib.resources
 import urllib.parse
 import time
 from pathlib import Path
+import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
@@ -109,6 +110,28 @@ class tqdm(original_tqdm):
 # TODO add version (git commit hash)
 # package managers should append the version to this string
 GENERATOR_NAME = "hocr-to-epub-fxl"
+
+
+def get_repo_rev():
+    repo_root = os.path.dirname(os.path.dirname(__file__))
+    if not os.path.exists(f"{repo_root}/.git"):
+        return
+    try:
+        repo_rev = subprocess.check_output(
+            "git rev-parse HEAD".split(),
+            text=True,
+            cwd=repo_root,
+        ).strip()
+        assert len(repo_rev) == 40 # sha1 base16
+        return repo_rev
+    except Excetion:
+        pass
+
+if GENERATOR_NAME == "hocr-to-epub-fxl":
+    # try to add version to GENERATOR_NAME
+    repo_rev = get_repo_rev()
+    if repo_rev:
+        GENERATOR_NAME += " " + repo_rev[:7]
 
 
 hocrfile_extensions = ("hocr", "html", "xhtml")
