@@ -1,0 +1,3 @@
+[submodule "hocr/data/css-break-before-polyfill"]
+	path = hocr/data/css-break-before-polyfill
+	url = https://github.com/milahu/css-break-before-polyfill
