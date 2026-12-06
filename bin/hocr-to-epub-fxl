@@ -1050,7 +1050,14 @@ def get_text_data_xhtml(
                     if line_idx == last_line_idx: # last line in paragraph
                         text += "<br/>"
                     if line_idx == last_line_idx and paragraph_idx == last_paragraph_idx: # last paragraph in page
-                        text += "<br/><br/>"
+                        # add "end of page" linebreaks for clipboard text
+                        # these "end of page" linebreaks are useful for clipboard text
+                        # but they can cause page-overflows in print layout
+                        # so we move them to the screen-only span element span.eop
+                        # assert: end of line + last line in paragraph
+                        assert text.endswith("<br/><br/>")
+                        # len("<br/><br/>") == 10
+                        text = text[:-10] + '</span><span class="eop"><br/><br/><br/><br/>'
 
                 if 0:
                     # debug
@@ -1116,7 +1123,11 @@ def get_text_data_xhtml(
                             cursor_y1 = next_line_y1
 
             # html_buf.write('</div>\n')
-        html_buf.write(f'</div>\n')
+        html_buf.write(f'</div>\n') # close <div class="p"
+    if len(page) == 0:
+        # empty page
+        # add "end of page" linebreaks for clipboard text
+        html_buf.write('<span class="eop"><br/><br/><br/><br/></span>\n')
     html_buf.write('</div>\n') # close <div class="page"
     html_buf.write('</body>\n')
     html_buf.write('</html>\n')
@@ -1974,10 +1985,15 @@ def process_files_hocr2epubfxl(args):
         # remove paragraph positions
         text_html_data = re.sub(rb'<div class="p" style=".+?">', b'<div class="p">', text_html_data)
         # remove word positions
+        # TODO simplify these replacements. maybe use an XML parser
         # <span style="left:50.703125px;top:0.5px;font-size:33.5px;letter-spacing:-0.356201171875px">Verhaltensweisen</span><span style="left:50.703125px;font-size:53.5px"><br/></span>
-        text_html_data = re.sub(rb'<span style=".+?">(.+?)</span>\n', rb'\1 ', text_html_data)
-        # text_html_data = re.sub(rb'<span style=".+?">(.+?)</span><br/>', rb'\1<br/>\n', text_html_data)
-        text_html_data = re.sub(rb'</span><span style=".+?">((?:<br/>)+) ', rb'\1\n', text_html_data)
+        text_html_data = re.sub(rb'<span style="[^"]+">(.*?)</span>\n', rb'\1 ', text_html_data)
+        # text_html_data = re.sub(rb'<span style="[^"]+">(.+?)</span><br/>', rb'\1<br/>\n', text_html_data)
+        text_html_data = re.sub(rb'</span><span style="[^"]+">((?:<br/>)*) ', rb'\1\n', text_html_data)
+        text_html_data = re.sub(rb'</span><span style="[^"]+">', rb'', text_html_data)
+        text_html_data = re.sub(rb'</span><span class="eop">((?:<br/>)*) ', rb'<span class="eop">\1</span>\n', text_html_data)
+        # remove empty spans
+        text_html_data = re.sub(rb'<span style="[^"]+"></span>', rb'', text_html_data)
         # make it load 1000 times faster
         text_html_data = re.sub(rb'<style.*?>.+?</style>', b"", text_html_data, flags=re.DOTALL)
         text_html_data = re.sub(rb'<script.*?>.+?</script>', b"", text_html_data, flags=re.DOTALL)
