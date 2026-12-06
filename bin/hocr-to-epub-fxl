@@ -1877,7 +1877,7 @@ def process_files_hocr2epubfxl(args):
         # html_buf.write(b'<meta name="viewport" content="width=device-width, initial-scale=1">\n')
 
         # TODO refactor html style
-        html_buf.write(b'<style type="text/css">\n')
+        html_buf.write(b'<style>\n')
         html_buf.write(b'* {\n')
         html_buf.write(b' margin: 0;\n')
         html_buf.write(b' padding: 0;\n')
