@@ -2013,6 +2013,86 @@ def process_files_hocr2epubfxl(args):
         # make it load 1000 times faster
         text_html_data = re.sub(rb'<style.*?>.+?</style>', b"", text_html_data, flags=re.DOTALL)
         text_html_data = re.sub(rb'<script.*?>.+?</script>', b"", text_html_data, flags=re.DOTALL)
+        # add print style to fulltext.xhtml
+        body_class_list = []
+        if args.fulltext_print_preserve_page_parity:
+            # NOTE this includes "preserve-page-start"
+            # so this takes precedence
+            body_class_list.append("preserve-page-parity")
+        elif args.fulltext_print_preserve_page_start:
+            body_class_list.append("preserve-page-start")
+        fulltext_style = (
+            b'<style>\n'
+            b' @media print {\n'
+            b'  body {\n'
+            b'   font-size: ' + args.fulltext_print_font_size.encode("utf8") + b';\n'
+            b'  }\n'
+            b'  @page {\n'
+            b'   size: ' + args.fulltext_print_page_size.encode("utf8") + b';\n'
+            b'   margin: ' + args.fulltext_print_page_margin.encode("utf8") + b';\n'
+            b'  }\n'
+            b'  @page :left {\n'
+            b'   margin: ' + args.fulltext_print_left_page_margin.encode("utf8") + b';\n'
+            b'  }\n'
+            b'  @page :right {\n'
+            b'   margin: ' + args.fulltext_print_right_page_margin.encode("utf8") + b';\n'
+            b'  }\n'
+            b'  body.preserve-page-start div.page {\n'
+            b'   page-break-before: page;\n'
+            b'   break-before: page;\n'
+            b'  }\n'
+            b'  body.preserve-page-parity div.page.odd {\n'
+            b'   page-break-before: right;\n'
+            b'   break-before: right;\n'
+            b'  }\n'
+            b'  body.preserve-page-parity div.page.even {\n'
+            b'   page-break-before: left;\n'
+            b'   break-before: left;\n'
+            b'  }\n'
+            b'  div.page {\n'
+            b'   /* preserve page breaks at empty pages */\n'
+            b'   min-height: 1px;\n'
+            b'  }\n'
+            b'  /* avoid page overflows from "end of page" linebreaks */\n'
+            b'  span.eop {\n'
+            b'   display: none;\n'
+            b'  }\n'
+            b' }\n'
+            b'</style>\n'
+        )
+        # https://github.com/milahu/css-break-before-polyfill
+        script_path = "data/css-break-before-polyfill/css-break-before-polyfill.min.js"
+        if args.debug:
+            # use the unminified script
+            script_path = "data/css-break-before-polyfill/css-break-before-polyfill.js"
+        script_data = importlib.resources.read_binary("hocr", script_path)
+        if b"-->" in script_data:
+            raise ValueError(f"cannot inline script with comment close tag: {script_path}")
+        # NOTE the script close tag can contain trailing spaces like "</script >"
+        if b"</script" in script_data.lower():
+            raise ValueError(f"cannot inline script with script close tag: {script_path}")
+        script_data = (
+            b'<script type="application/javascript" id="css-break-before-polyfill">\n'
+            b'// <![CDATA[\n'
+            + script_data +
+            b'// ]]>\n'
+            b'</script>\n'
+        )
+        if args.fulltext_print_preserve_page_parity:
+            fulltext_style = (
+                script_data +
+                fulltext_style
+            )
+        else:
+            fulltext_style = (
+                b'<!-- this is only needed for preserve-page-parity\n' +
+                script_data +
+                b'-->\n' +
+                fulltext_style
+            )
+        text_html_data = text_html_data.replace(b"</head>\n", fulltext_style + b"</head>\n", 1)
+        if body_class_list:
+            text_html_data = text_html_data.replace(b"<body>\n", b'<body class="' + " ".join(body_class_list).encode("utf8") + b'">\n', 1)
         zf.writestr(text_html_path, text_html_data, compress_type=zipfile.ZIP_DEFLATED)
 
         # reader: split pages view
@@ -2490,6 +2570,52 @@ if __name__ == '__main__':
         help=(
             'split lines of each paragraph to preserve the fixed layout in svg.'
             ' note: this breaks text search across lines in a paragraph.'
+        ),
+        action='store_true',
+    )
+
+    parser.add_argument(
+        '--fulltext-print-font-size', # args.fulltext_print_font_size
+        help='default print font size for fulltext.xhtml',
+        default="10pt",
+    )
+
+    parser.add_argument(
+        '--fulltext-print-page-size', # args.fulltext_print_page_size
+        help='print page size for fulltext.xhtml',
+        default="A5 portrait",
+    )
+
+    parser.add_argument(
+        '--fulltext-print-page-margin', # args.fulltext_print_page_margin
+        help='print page margin for fulltext.xhtml',
+        default="1cm",
+    )
+
+    parser.add_argument(
+        '--fulltext-print-left-page-margin', # args.fulltext_print_left_page_margin
+        help='print left page margin for fulltext.xhtml',
+        default="1cm",
+    )
+
+    parser.add_argument(
+        '--fulltext-print-right-page-margin', # args.fulltext_print_right_page_margin
+        help='print right page margin for fulltext.xhtml',
+        default="1cm",
+    )
+
+    parser.add_argument(
+        '--fulltext-print-preserve-page-start', # args.fulltext_print_preserve_page_start
+        help='in fulltext.xhtml, make each input page start on its own output page',
+        action='store_true',
+    )
+
+    parser.add_argument(
+        '--fulltext-print-preserve-page-parity', # args.fulltext_print_preserve_page_parity
+        help=(
+            'in fulltext.xhtml, make each input page start on its own output page,'
+            ' and insert empty pages to preserve the page parity of all input pages:'
+            ' even pages on the left, odd pages on the right'
         ),
         action='store_true',
     )
