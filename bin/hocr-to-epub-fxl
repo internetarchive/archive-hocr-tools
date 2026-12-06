@@ -947,7 +947,15 @@ def get_text_data_xhtml(
 
     html_buf.write('</head>\n')
     html_buf.write('<body>\n')
-    html_buf.write(f'<div class="page" id="page-{page_base}" style="width: {page_w}px; height: {page_h}px">\n')
+    page_class_list = ["page"]
+    if page_num != 0:
+        page_parity = "odd" if page_num % 2 == 1 else "even"
+        page_class_list.append(page_parity)
+    page_classes = " ".join(page_class_list)
+    # <div class="page"
+    # <div class="page odd"
+    # <div class="page even"
+    html_buf.write(f'<div class="{page_classes}" id="page-{page_base}" style="width: {page_w}px; height: {page_h}px">\n')
 
     # img.page
     if epub_page_image_path:
@@ -1135,8 +1143,8 @@ def get_text_data_xhtml(
     if args.debug:
         debug_buf.write('</div>\n')
         html_data = re.sub(
-            r'<div class="page" (.+?)>\n',
-            r'<div class="page" \1>\n' + debug_buf.getvalue(),
+            r'<div class="page([^"]*)" (.+?)>\n',
+            r'<div class="page\1" \2>\n' + debug_buf.getvalue(),
             html_data
         )
     html_data = html_data.encode("utf-8")
@@ -1981,7 +1989,7 @@ def process_files_hocr2epubfxl(args):
         # remove all images
         text_html_data = re.sub(rb'<img.+?>', b"", text_html_data)
         # remove page positions
-        text_html_data = re.sub(rb'<div class="page" id="(.*?)" style=".+?">', rb'<div class="page" id="\1">', text_html_data)
+        text_html_data = re.sub(rb'<div class="page([^"]*)" id="(.*?)" style=".+?">', rb'<div class="page\1" id="\2">', text_html_data)
         # remove paragraph positions
         text_html_data = re.sub(rb'<div class="p" style=".+?">', b'<div class="p">', text_html_data)
         # remove word positions
