@@ -666,6 +666,10 @@ def get_text_data_xhtml(
         del args_dict["pages"]
         del args_dict["append_pages"]
         del args_dict["add_files"]
+        for key, val in args_dict.items():
+            if isinstance(val, PageFilter):
+                # fix: TypeError: Object of type PageFilter is not JSON serializable
+                args_dict[key] = val.spec
         debug_buf.write('<!-- args = ' + json.dumps(args_dict, indent=2) + ' -->\n')
 
     # EPUB3 supports XHTML5
@@ -1344,6 +1348,8 @@ class PageFilter:
 
     def __init__(self, spec: str):
         spec = spec.strip()
+
+        self.spec = spec
 
         self.mode = self.MODE_CUSTOM
         self.conditions = []
