@@ -1146,9 +1146,11 @@ def get_text_data_xhtml(
     html_data = html_buf.getvalue()
     if args.debug:
         debug_buf.write('</div>\n')
+        def replace(match):
+            return match.group(0) + debug_buf.getvalue()
         html_data = re.sub(
             r'<div class="page([^"]*)" (.+?)>\n',
-            r'<div class="page\1" \2>\n' + debug_buf.getvalue(),
+            replace,
             html_data
         )
     html_data = html_data.encode("utf-8")
