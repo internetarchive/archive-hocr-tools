@@ -8,7 +8,11 @@ from xml.etree import ElementTree
 
 from xml.sax.saxutils import escape as xmlescape
 
-import fitz
+try:
+    import pymupdf as fitz
+except ImportError:
+    # older PyMuPDF, like the 1.22.5 pin in the pdf extra, only has fitz
+    import fitz
 
 from hocr.util import open_if_required, elem_tostring, register_and_nuke_xhtml_namespace
 
