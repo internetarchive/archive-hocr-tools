@@ -133,6 +133,9 @@ def test_is_toc_entry(text, expected):
         ('lid', False),
         ('', False),
         ('hello', False),
+        # OCR's dotless i folds to "i" under Unicode case-insensitive matching.
+        ('\u0131', False),
+        ('v\u0131', False),
     ],
 )
 def test_is_roman_numeral(token, expected):
