@@ -133,6 +133,7 @@ def test_is_toc_entry(text, expected):
         ('lid', False),
         ('', False),
         ('hello', False),
+        ('x\u0131x', True),                         # OCR's dotless i
     ],
 )
 def test_is_roman_numeral(token, expected):
@@ -159,6 +160,7 @@ def test_normalize_head_text():
         # Roman folios are removed even when the printed number is unknown.
         ('PREFACE. xi', '', 'xi', 'PREFACE.'),
         ('X PREFACE.', '', 'x', 'PREFACE.'),
+        ('PREFACE. x\u0131', '', 'xi', 'PREFACE.'),   # OCR's dotless i
         # A chapter number that is not the folio is kept...
         ('CHAPTER 12', '57', None, 'CHAPTER 12'),
         # ...unless it appears inside the printed folio.
