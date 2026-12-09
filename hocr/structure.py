@@ -222,8 +222,9 @@ def _capitalize_token(token):
 # ("PREFACE. xi", "29 PRIDE AND PREJUDICE.", "THE BOOK OF LOVE 107").
 DIGITS_TOKEN_RE = re.compile(r'^\d{1,4}$')
 # Length is checked separately (see ``is_roman_numeral``), so one pattern
-# covers both a short folio and a long chapter numeral.
-ROMAN_TOKEN_RE = re.compile(r'^[ivxlcdm]{1,15}$', re.I)
+# covers both a short folio and a long chapter numeral. ASCII-only: Unicode
+# case folding would let the dotless i (U+0131) that OCR emits pass as "i".
+ROMAN_TOKEN_RE = re.compile(r'^[ivxlcdm]{1,15}$', re.I | re.A)
 _ROMAN_VALUES = {'i': 1, 'v': 5, 'x': 10, 'l': 50,
                  'c': 100, 'd': 500, 'm': 1000}
 
