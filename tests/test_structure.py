@@ -133,6 +133,10 @@ def test_is_toc_entry(text, expected):
         ('lid', False),
         ('', False),
         ('hello', False),
+        # OCR's dotless i is read as "i"; grammar still rejects words.
+        ('x\u0131x', True),
+        ('\u0131', True),
+        ('d\u0131m', False),
     ],
 )
 def test_is_roman_numeral(token, expected):
@@ -159,6 +163,7 @@ def test_normalize_head_text():
         # Roman folios are removed even when the printed number is unknown.
         ('PREFACE. xi', '', 'xi', 'PREFACE.'),
         ('X PREFACE.', '', 'x', 'PREFACE.'),
+        ('PREFACE. x\u0131', '', 'xi', 'PREFACE.'),   # OCR's dotless i
         # A chapter number that is not the folio is kept...
         ('CHAPTER 12', '57', None, 'CHAPTER 12'),
         # ...unless it appears inside the printed folio.
@@ -181,6 +186,7 @@ def test_split_folio_token(text, folio, numeral, rest):
         ('CHAPTER 1', '1', True),                  # heading on page 1
         ('PRIDE AND PREJUDICE.', '29', False),
         ('PREFACE. xi', '', False),
+        ('PREFACE. x\u0131', 'xi', True),         # OCR's dotless i
         ('', '9', False),
     ],
 )
