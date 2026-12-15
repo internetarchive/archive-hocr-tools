@@ -1607,15 +1607,15 @@ def process_files_hocr2epubfxl(args):
         # set metadata
         metadata_xml = ""
         if args.doc_title:
-            metadata_xml += f'    <dc:title id="book-title">{escape(args.doc_title)}</dc:title>\n'
-            metadata_xml += '    <meta refines="#book-title" property="title-type">main</meta>\n'
+            metadata_xml += f'<dc:title id="book-title">{escape(args.doc_title)}</dc:title>\n'
+            metadata_xml += '<meta refines="#book-title" property="title-type">main</meta>\n'
         if args.doc_subtitle:
-            metadata_xml += f'    <dc:title id="book-subtitle">{escape(args.doc_subtitle)}</dc:title>\n'
-            metadata_xml += '    <meta refines="#book-subtitle" property="title-type">subtitle</meta>\n'
+            metadata_xml += f'<dc:title id="book-subtitle">{escape(args.doc_subtitle)}</dc:title>\n'
+            metadata_xml += '<meta refines="#book-subtitle" property="title-type">subtitle</meta>\n'
         if args.doc_subject:
-            metadata_xml += f"    <dc:subject>{escape(args.doc_subject)}</dc:subject>\n"
+            metadata_xml += f"<dc:subject>{escape(args.doc_subject)}</dc:subject>\n"
         if args.doc_description:
-            metadata_xml += f"    <dc:description>{escape(args.doc_description)}</dc:description>\n"
+            metadata_xml += f"<dc:description>{escape(args.doc_description)}</dc:description>\n"
         creators = {
             "": args.doc_creator,
             "aut": args.doc_author,
@@ -1624,12 +1624,12 @@ def process_files_hocr2epubfxl(args):
             if vals is None: continue
             if role == "":
                 for creator in vals:
-                    metadata_xml += f"    <dc:creator>{escape(creator)}</dc:creator>\n"
+                    metadata_xml += f"<dc:creator>{escape(creator)}</dc:creator>\n"
             else:
                 creator_idx = 0
                 for creator in vals:
-                    metadata_xml += f'    <dc:creator id="creator{creator_idx}">{escape(creator)}</dc:creator>\n'
-                    metadata_xml += f'    <meta refines="#creator{creator_idx}" property="role" scheme="marc:relators">{role}</meta>\n'
+                    metadata_xml += f'<dc:creator id="creator{creator_idx}">{escape(creator)}</dc:creator>\n'
+                    metadata_xml += f'<meta refines="#creator{creator_idx}" property="role" scheme="marc:relators">{role}</meta>\n'
                     creator_idx += 1
         contributors = {
             "ctb": args.doc_contributor,
@@ -1643,30 +1643,30 @@ def process_files_hocr2epubfxl(args):
         for role, vals in contributors.items():
             if vals is None: continue
             for contributor in vals:
-                metadata_xml += f'    <dc:contributor id="contributor{contributor_idx}">{escape(contributor)}</dc:contributor>\n'
-                metadata_xml += f'    <meta refines="#contributor{contributor_idx}" property="role" scheme="marc:relators">{role}</meta>\n'
+                metadata_xml += f'<dc:contributor id="contributor{contributor_idx}">{escape(contributor)}</dc:contributor>\n'
+                metadata_xml += f'<meta refines="#contributor{contributor_idx}" property="role" scheme="marc:relators">{role}</meta>\n'
                 contributor_idx += 1
         if args.doc_language:
-            metadata_xml += f"    <dc:language>{escape(args.doc_language)}</dc:language>\n"
+            metadata_xml += f"<dc:language>{escape(args.doc_language)}</dc:language>\n"
         if args.doc_isbn:
-            metadata_xml += f'    <dc:identifier id="bookid">urn:isbn:{escape(args.doc_isbn)}</dc:identifier>\n'
+            metadata_xml += f'<dc:identifier id="bookid">urn:isbn:{escape(args.doc_isbn)}</dc:identifier>\n'
         elif args.doc_identifier:
-            metadata_xml += f'    <dc:identifier id="bookid">{escape(args.doc_identifier)}</dc:identifier>\n'
+            metadata_xml += f'<dc:identifier id="bookid">{escape(args.doc_identifier)}</dc:identifier>\n'
         if args.doc_asin:
-            metadata_xml += f'    <meta name="amazon:asin" content="{args.doc_asin.replace("\"", "&quot;")}"/>\n'
+            metadata_xml += f'<meta name="amazon:asin" content="{args.doc_asin.replace("\"", "&quot;")}"/>\n'
         if args.doc_publisher:
-            metadata_xml += f'    <dc:publisher>{escape(args.doc_publisher)}</dc:publisher>\n'
+            metadata_xml += f'<dc:publisher>{escape(args.doc_publisher)}</dc:publisher>\n'
         if args.doc_modified:
             doc_modified = to_utc_string(args.doc_modified)
-            metadata_xml += f'    <meta property="dcterms:modified">{escape(doc_modified)}</meta>\n'
+            metadata_xml += f'<meta property="dcterms:modified">{escape(doc_modified)}</meta>\n'
         if args.doc_date:
-            metadata_xml += f'    <dc:date>{escape(args.doc_date)}</dc:date>\n'
+            metadata_xml += f'<dc:date>{escape(args.doc_date)}</dc:date>\n'
         if args.doc_edition:
-            metadata_xml += f'    <meta property="dcterms:edition">{escape(args.doc_edition)}</meta>\n'
+            metadata_xml += f'<meta property="dcterms:edition">{escape(args.doc_edition)}</meta>\n'
         if args.doc_extent:
-            metadata_xml += f'    <meta property="dcterms:extent">{escape(args.doc_extent)}</meta>\n'
+            metadata_xml += f'<meta property="dcterms:extent">{escape(args.doc_extent)}</meta>\n'
         if args.doc_rights:
-            metadata_xml += f'    <dc:rights>{escape(args.doc_rights)}</dc:rights>\n'
+            metadata_xml += f'<dc:rights>{escape(args.doc_rights)}</dc:rights>\n'
         if args.doc_cover_image:
             cover_base = os.path.splitext(os.path.basename(args.doc_cover_image))[0]
             if cover_base in page_basenames:
@@ -1690,23 +1690,23 @@ def process_files_hocr2epubfxl(args):
                     zf.writestr(img_path, f.read(), compress_type=zipfile.ZIP_STORED)
                 manifest_items.append(f"<item id='{cover_item_id}' href='images/{cover_basename}' media-type='image/{cover_format}'/>")
                 # print(f"adding cover image {cover_item_id}")
-            metadata_xml += f'    <meta name="cover" content="{cover_item_id}"/>\n'
+            metadata_xml += f'<meta name="cover" content="{cover_item_id}"/>\n'
         # extra metadata
         for tag in (args.doc_dc or []):
             key, val = tag.split("=", 1)
-            metadata_xml += f'    <dc:{key}>{escape(val)}</dc:{key}>\n'
+            metadata_xml += f'<dc:{key}>{escape(val)}</dc:{key}>\n'
         for tag in (args.doc_property or []):
             key, val = tag.split("=", 1)
-            metadata_xml += f'    <meta property="{key}">{escape(val)}"</meta>\n'
+            metadata_xml += f'<meta property="{key}">{escape(val)}"</meta>\n'
         for tag in (args.doc_meta or []):
             key, val = tag.split("=", 1)
-            metadata_xml += f'    <meta name="{key}" content="{val.replace("\"", "&quot;")}"/>\n'
+            metadata_xml += f'<meta name="{key}" content="{val.replace("\"", "&quot;")}"/>\n'
 
         metadata_xml += (
             # TODO add version to dc:creator
             # TODO? rename dc:creator to dc:generator
-            "    <dc:creator>hocr-to-epub-fxl</dc:creator>\n"
-            # "    <meta name='cover' content='img1'/>\n"
+            "<dc:creator>hocr-to-epub-fxl</dc:creator>\n"
+            # "<meta name='cover' content='img1'/>\n"
         )
 
         content_opf = (
