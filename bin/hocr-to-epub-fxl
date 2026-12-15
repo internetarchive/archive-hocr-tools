@@ -2022,6 +2022,15 @@ def process_files_hocr2epubfxl(args):
         # join all text
         text_html_path = "OEBPS/fulltext.xhtml"
         text_html_data = bytes(html_data) # copy
+        if args.canonical_url_base:
+            # set metadata: canonical URL
+            allpages_canonical_url = args.canonical_url_base + "allpages.xhtml"
+            allpages_canonical_url = urllib.parse.quote(allpages_canonical_url, safe=":/?&+")
+            fulltext_canonical_url = args.canonical_url_base + "fulltext.xhtml"
+            fulltext_canonical_url = urllib.parse.quote(fulltext_canonical_url, safe=":/?&+")
+            a = b'<link rel="canonical" href="' + allpages_canonical_url.encode("utf8") + b'"/>'
+            b = b'<link rel="canonical" href="' + fulltext_canonical_url.encode("utf8") + b'"/>'
+            text_html_data = text_html_data.replace(a, b, 1)
         # remove all images
         text_html_data = re.sub(rb'<img.+?>', b"", text_html_data)
         # remove page positions
