@@ -715,6 +715,7 @@ def get_text_data_xhtml(
         text_path = f"OEBPS/{page_base}.{args.text_format}"
         canonical_url = urllib.parse.urljoin(args.canonical_url_base, text_path)
         canonical_url = urllib.parse.quote(canonical_url, safe=":/?&+")
+        html_buf.write(f'<!-- canonical URL of this file -->\n')
         html_buf.write(f'<link rel="canonical" href="{canonical_url}"/>\n')
 
     # TODO refactor html style
@@ -1504,6 +1505,181 @@ def get_page_num(path):
     return page_num
 
 
+def escape_attr(value):
+    """Escape a value for a double-quoted XML attribute."""
+    return escape(str(value), {
+        '"': "&quot;",
+        # prevent XML Attribute-Value Normalization
+        # XML parsers are required to replace all literal whitespace chars with spaces
+        "\t": "&#9;",
+        "\n": "&#10;",
+        "\r": "&#13;",
+    })
+
+
+def generate_xhtml_metadata(
+        args,
+        # path to the generated XHTML file
+        # example: "OEBPS/allpages.xhtml"
+        xhtml_path=None,
+        # path to the document cover image
+        # example: "OEBPS/images/103.avif"
+        cover_image_path=None,
+    ):
+    lines = []
+
+    def meta(name, value, attrs=dict()):
+        if value is not None and value != "":
+            attrs_str = ""
+            for key, val in attrs.items():
+                assert key == escape_attr(key), f"bad attribute name: {key!r}"
+                attrs_str += f' {key}="{escape_attr(val)}"'
+            lines.append(f'<meta name="{escape_attr(name)}"{attrs_str} content="{escape_attr(value)}"/>')
+
+    # TODO remove? not used
+    def property_meta(prop, value):
+        if value is not None and value != "":
+            lines.append(f'<meta property="{escape_attr(prop)}" content="{escape_attr(value)}"/>')
+
+    if xhtml_path and args.canonical_url_base:
+        # set metadata: canonical URL
+        canonical_url = urllib.parse.urljoin(args.canonical_url_base, xhtml_path)
+        canonical_url = urllib.parse.quote(canonical_url, safe=":/?&+")
+        lines.append(f'<!-- canonical URL of this file -->')
+        lines.append(f'<link rel="canonical" href="{canonical_url}"/>')
+
+    # Dublin Core namespace declarations (DC-HTML convention)
+    lines.append('<link rel="schema.DC" href="http://purl.org/dc/elements/1.1/"/>')
+    lines.append('<link rel="schema.DCTERMS" href="http://purl.org/dc/terms/"/>')
+
+    # Generator
+    meta("generator", GENERATOR_NAME)
+
+    if args.doc_modified:
+        lines.append(f'<!-- DCTERMS.modified: when was this file generated -->')
+        # DCTERMS.created: Date of creation of the resource.
+        #   Date of creation of this digital copy
+        # DCTERMS.modified: Date on which the resource was changed.
+        #   Date of last modification of this digital copy
+        meta("DCTERMS.modified", to_utc_string(args.doc_modified))
+
+    # Title
+    lines.append(f"<title>{escape(args.doc_title or '')}</title>")
+
+    # Bibliographic metadata
+
+    meta("subtitle", args.doc_subtitle)
+
+    meta("DC.subject", args.doc_subject)
+
+    meta("description", args.doc_description, {
+        # TODO expose CLI argument args.doc_description_content_type
+        # "data-content-type": args.doc_description_content_type,
+        "data-content-type": "text/markdown",
+    })
+
+    # Creators and contributors
+    creators = {
+        "DC.creator": args.doc_creator,
+        "author": args.doc_author,
+        "DC.contributor": args.doc_contributor,
+        "translator": args.doc_translator,
+        "editor": args.doc_editor,
+        "illustrator": args.doc_illustrator,
+        "photographer": args.doc_photographer,
+        "introducer": args.doc_introducer,
+        # TODO more: outroducer, series_editor, ...
+    }
+
+    for name, vals in creators.items():
+        for creator in (vals or []):
+            meta(name, creator)
+
+    # Language is set on the <html> element
+
+    # Identifiers
+    if args.doc_isbn:
+        # TODO add both ISBN-10 and ISBN-13
+        meta("DC.identifier", f"urn:isbn:{args.doc_isbn}")
+    elif args.doc_identifier:
+        meta("DC.identifier", args.doc_identifier)
+
+    meta("amazon:asin", args.doc_asin)
+
+    # TODO add goodreads book ID
+    # goodreads_book_url = f"https://www.goodreads.com/book/show/{goodreads_book_id}"
+    # meta("goodreads:book_id", args.doc_goodreads_book_id)
+
+    # Publication metadata
+    meta("DC.publisher", args.doc_publisher)
+
+    # lines.append(f'<!-- DC.date: when was this document created -->')
+    # DC.date: A date associated with an event in the lifecycle of the resource.
+    # meta("DC.date", args.doc_date)
+
+    # DCTERMS.issued: Date of formal issuance (e.g., publication) of the resource.
+    #   When was the book published
+    lines.append(f'<!-- DCTERMS.issued: when was this document created -->')
+    meta("DCTERMS.issued", args.doc_date)
+
+    meta("edition", args.doc_edition)
+
+    meta("DCTERMS.extent", args.doc_extent)
+
+    meta("DC.rights", args.doc_rights)
+
+    # TODO add one or more original documents
+    # this is useful for translated books
+    # or for "compiled books" (which were compiled from multiple source books)
+    # each original document can have:
+    # title, subtitle, author, editor, introducer, date, edition, extent, publisher, isbn, asin, identifier, ...
+
+    # Cover image
+    if cover_image_path:
+        cover_path_rel = cover_image_path
+        if xhtml_path:
+            cover_path_rel = os.path.relpath(cover_image_path, os.path.dirname(xhtml_path))
+        lines.append(f'<!-- og:image: cover image of this document -->')
+        lines.append(f'<meta property="og:image" content="{escape_attr(cover_path_rel)}"/>')
+
+    # Extra Dublin Core metadata
+    dc_to_html = {
+        "title": None,  # Already represented by <title>
+        "description": "description",
+        "language": None,  # Already represented by <html>
+    }
+
+    for tag in (args.doc_dc or []):
+        key, val = tag.split("=", 1)
+        name = dc_to_html.get(key, f"DC.{key}")
+        if name is not None:
+            meta(name, val)
+
+    # Extra EPUB property metadata
+    for tag in (args.doc_property or []):
+        key, val = tag.split("=", 1)
+
+        if key == "dcterms:edition":
+            key = "edition"
+        elif key.startswith("dcterms:"):
+            key = "DCTERMS." + key.split(":", 1)[1]
+        elif key.startswith("dc:"):
+            key = dc_to_html.get(
+                key.split(":", 1)[1],
+                "DC." + key.split(":", 1)[1],
+            )
+
+        if key is not None:
+            meta(key, val)
+
+    # Extra metadata
+    for tag in (args.doc_meta or []):
+        key, val = tag.split("=", 1)
+        meta(key, val)
+
+    return "\n".join(lines) + "\n"
+
+
 # --- main processor ---
 def process_files_hocr2epubfxl(args):
     # separate HOCR + images
@@ -1667,6 +1843,7 @@ def process_files_hocr2epubfxl(args):
             metadata_xml += f'<meta property="dcterms:extent">{escape(args.doc_extent)}</meta>\n'
         if args.doc_rights:
             metadata_xml += f'<dc:rights>{escape(args.doc_rights)}</dc:rights>\n'
+        cover_image_path = None
         if args.doc_cover_image:
             cover_base = os.path.splitext(os.path.basename(args.doc_cover_image))[0]
             if cover_base in page_basenames:
@@ -1675,6 +1852,8 @@ def process_files_hocr2epubfxl(args):
                 cover_base_idx = page_basenames.index(cover_base)
                 cover_item_id = f"img{cover_base_idx+1}"
                 # print(f"using existing cover image {cover_item_id}")
+                cover_basename = f"{cover_base}.{image_format}"
+                cover_image_path = f"OEBPS/images/{cover_basename}"
             else:
                 # add cover image
                 # NOTE we dont scale the cover image
@@ -1686,6 +1865,7 @@ def process_files_hocr2epubfxl(args):
                     cover_format = "jpeg"
                 # TODO avoid file path collisions
                 img_path = f"OEBPS/images/{cover_basename}"
+                cover_image_path = img_path
                 with open(args.doc_cover_image, "rb") as f:
                     zf.writestr(img_path, f.read(), compress_type=zipfile.ZIP_STORED)
                 manifest_items.append(f"<item id='{cover_item_id}' href='images/{cover_basename}' media-type='image/{cover_format}'/>")
@@ -1901,20 +2081,12 @@ def process_files_hocr2epubfxl(args):
         # TODO set metadata: lang
         html_buf.write(b'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">\n')
         html_buf.write(b"<head>\n")
-        # set metadata: title
-        html_buf.write(b'<title>')
-        html_buf.write(escape(args.doc_title).encode("utf8"))
-        html_buf.write(b'</title>\n')
-        html_buf.write(b'<meta name="generator" content="' + GENERATOR_NAME.encode("utf8") + b'" />\n')
-
-        if args.canonical_url_base:
-            # set metadata: canonical URL
-            canonical_url = urllib.parse.urljoin(args.canonical_url_base, "OEBPS/allpages.xhtml")
-            canonical_url = urllib.parse.quote(canonical_url, safe=":/?&+")
-            html_buf.write(b'<link rel="canonical" href="' + canonical_url.encode("utf8") + b'"/>\n')
 
         # TODO why?
         # html_buf.write(b'<meta name="viewport" content="width=device-width, initial-scale=1">\n')
+
+        # set metadata
+        html_buf.write(generate_xhtml_metadata(args, html_path, cover_image_path).encode("utf8"))
 
         # TODO refactor html style
         html_buf.write(b'<style>\n')
