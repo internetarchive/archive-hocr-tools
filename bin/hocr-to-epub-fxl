@@ -1697,7 +1697,7 @@ def process_files_hocr2epubfxl(args):
             metadata_xml += f'<dc:{key}>{escape(val)}</dc:{key}>\n'
         for tag in (args.doc_property or []):
             key, val = tag.split("=", 1)
-            metadata_xml += f'<meta property="{key}">{escape(val)}"</meta>\n'
+            metadata_xml += f'<meta property="{key}">{escape(val)}</meta>\n'
         for tag in (args.doc_meta or []):
             key, val = tag.split("=", 1)
             metadata_xml += f'<meta name="{key}" content="{val.replace("\"", "&quot;")}"/>\n'
