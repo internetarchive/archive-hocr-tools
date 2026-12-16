@@ -24,7 +24,7 @@ setup(name='archive-hocr-tools',
                'bin/hocr-text-paragraphs', 'bin/hocr-extract-page',
                'bin/abbyy-to-hocr', 'bin/hocr-split-pages',
                'bin/hocr-flatten-pages', 'bin/hocr-confidence-filter',
-               'bin/hocr-to-epub', 'bin/pdf-to-hocr',
+               'bin/hocr-to-book', 'bin/hocr-to-epub', 'bin/pdf-to-hocr',
                'bin/hocr-pagenumbers', 'bin/hocr-to-daisy',
                'bin/hocr-fix-paragraphs'],
       classifiers=[
