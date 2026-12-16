@@ -203,7 +203,15 @@ class DaisyBook:
         self.pop_tag()
         return self.navpoint_stack.pop()
 
-    def add_pagetarget(self, name: str, value: str, type_: str = 'normal') -> None:
+    def _add_pagenum(self, parent_el: ET.Element, name: str, value: str,
+                     type_: str = 'normal') -> Optional[Tuple[str, ET.Element]]:
+        """Write a <pagenum>, its SMIL <par> and its NCX pageTarget.
+
+        `parent_el` is the element the <pagenum> becomes a child of: the
+        book for a standalone page number, or the paragraph when the page
+        turn falls inside a sentence. The SMIL <par> is appended at the
+        moment the element is written, so SMIL and document order agree.
+        """
         self.total_page_count += 1
 
         if isinstance(value, int):
@@ -213,22 +221,33 @@ class DaisyBook:
         elif roman_to_num(value):
             int_value = roman_to_num(value)
         else:
-            return
+            return None
 
         if int_value > self.max_page_number:
             self.max_page_number = int_value
 
-        pagenum_id, pagenum_el = self.add_tag(
-            'pagenum',
-            name,
-            attrs={'page': type_},
-            smil_attrs={'customTest': 'pagenumCustomTest'},
+        id_str = 'pagenum_' + str(self.id_index).zfill(5)
+        smil_attrs = {'customTest': 'pagenumCustomTest', 'id': id_str,
+                      'class': 'pagenum'}
+        smil_par_el = ET.SubElement(self.smil_seq_el, 'par', smil_attrs)
+        ET.SubElement(
+            smil_par_el,
+            'text',
+            {'src': self.dtbook_file + '#' + id_str, 'region': 'textRegion'},
         )
+        pagenum_el = ET.SubElement(
+            parent_el, 'pagenum',
+            {'page': type_, 'id': id_str,
+             'smilref': self.smil_file + '#' + id_str},
+        )
+        pagenum_el.text = name
+        self.id_index += 1
+
         pagetarget_el = ET.SubElement(
             self.ncx_pagelist_el,
             'pageTarget',
             {
-                'id': pagenum_id,
+                'id': id_str,
                 'value': str(value),
                 'type': type_,
                 'playOrder': str(self.nav_number),
@@ -237,9 +256,57 @@ class DaisyBook:
         navlabel_el = ET.SubElement(pagetarget_el, 'navLabel')
         ET.SubElement(navlabel_el, 'text').text = name
         ET.SubElement(
-            pagetarget_el, 'content', {'src': self.smil_file + '#' + pagenum_id}
+            pagetarget_el, 'content', {'src': self.smil_file + '#' + id_str}
         )
         self.nav_number += 1
+        return id_str, pagenum_el
+
+    def add_pagetarget(self, name: str, value: str, type_: str = 'normal') -> None:
+        self._add_pagenum(self.tag_stack[-1], name, value, type_)
+
+    def add_paragraph(self, parts: List[Tuple]) -> Tuple[str, ET.Element]:
+        """Add a <p> built from text and page-number parts.
+
+        `parts` is a list of ``('text', str)`` and ``('pagenum', name,
+        value)`` tuples. The paragraph gets one SMIL <par>; each page number
+        written inside it gets its own SMIL <par> with pagenumCustomTest, in
+        the order it occurs in the paragraph, and registers its pageTarget
+        in the NCX page list.
+        """
+        id_str = 'p_' + str(self.id_index).zfill(5)
+        smil_par_el = ET.SubElement(
+            self.smil_seq_el, 'par', {'id': id_str, 'class': 'p'}
+        )
+        ET.SubElement(
+            smil_par_el,
+            'text',
+            {'src': self.dtbook_file + '#' + id_str, 'region': 'textRegion'},
+        )
+        p_el = ET.SubElement(
+            self.tag_stack[-1], 'p',
+            {'id': id_str, 'smilref': self.smil_file + '#' + id_str},
+        )
+        self.id_index += 1
+
+        buffer = ''
+        last_child = None
+        for part in parts:
+            if part[0] == 'text':
+                buffer += part[1]
+            elif part[0] == 'pagenum':
+                if last_child is None:
+                    p_el.text = buffer
+                else:
+                    last_child.tail = buffer
+                buffer = ''
+                result = self._add_pagenum(p_el, part[1], part[2],
+                                           part[3] if len(part) > 3 else 'normal')
+                last_child = result[1] if result else None
+        if last_child is None:
+            p_el.text = buffer
+        else:
+            last_child.tail = buffer
+        return id_str, p_el
 
     def add(
         self,

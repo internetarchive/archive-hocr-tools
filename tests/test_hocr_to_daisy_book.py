@@ -71,6 +71,65 @@ def build(tmp_path, pages, scandata=None):
     return xml, ncx
 
 
+def scandata(pages):
+    """scandata.xml with a pageNumber for each leaf; the first is a title page
+    so the deriver starts reading there."""
+    entries = ''
+    for i, num in enumerate(pages):
+        page_type = '<pageType>Title</pageType>' if i == 0 else ''
+        entries += ('<page leafNum="%d"><pageNumber>%s</pageNumber>%s</page>'
+                    % (i, num, page_type))
+    return '<book><bookData/><pageData>%s</pageData></book>' % entries
+
+
+def test_paragraph_crosses_a_page_turn_with_the_number_inside(tmp_path):
+    """A paragraph must not end at every page turn: the sentence stays one
+    <p>, the page number sits inside it, and the SMIL keeps one entry per
+    paragraph plus one per page number, in document order."""
+    pages = [
+        page([('The sentence runs across the', 500, 30)]),
+        page([('page turn and ends here.', 500, 30)]),
+    ]
+    xml, ncx = build(tmp_path, pages, scandata(['1', '2']))
+
+    assert re.search(
+        r'<p\b[^>]*>\s*The sentence runs across the\s*'
+        r'<pagenum\b[^>]*>2</pagenum>\s*page turn and ends here\.\s*</p>', xml)
+    para = re.search(
+        r'<p\b[^>]*id="([^"]+)"[^>]*>\s*The sentence.*?'
+        r'<pagenum\b[^>]*id="([^"]+)"', xml, re.S)
+    p_id, pn_id = para.group(1), para.group(2)
+    z = zipfile.ZipFile(str(tmp_path / 'book.zip'))
+    smil = z.read(next(n for n in z.namelist()
+                       if n.endswith('_daisy.smil'))).decode('utf8')
+    p_par = smil.index('<par id="%s"' % p_id)
+    pn_par = smil.index('id="%s"' % pn_id)
+    assert p_par < pn_par
+    assert len(re.findall(r'<par\b[^>]*id="%s"' % re.escape(p_id), smil)) == 1
+    assert len(re.findall(r'<par\b[^>]*id="%s"' % re.escape(pn_id), smil)) == 1
+    assert len(re.findall(r'<pageTarget\b', ncx)) == 2
+
+
+def test_a_page_with_only_furniture_keeps_its_page_target(tmp_path):
+    """Every printed page keeps a page target, even when nothing but the
+    running head was on it: the number is written as its own element."""
+    body_line = 'One two three four five six seven eight.'
+    head = ('a page heading repeated', 20, 15)
+    pages = [
+        page([head, (body_line, 500, 30)]),
+        page([head]),
+        page([head, (body_line, 500, 30)]),
+    ]
+    xml, ncx = build(tmp_path, pages, scandata(['1', '2', '3']))
+
+    assert sorted(re.findall(r'<pageTarget\b[^>]*value="([^"]+)"', ncx)) == \
+        ['1', '2', '3']
+    # Page 2's number is a standalone pagenum, not inside a paragraph.
+    assert re.search(r'<pagenum\b[^>]*>2</pagenum>', xml)
+    assert not re.search(
+        r'<p\b[^>]*>(?:(?!</p>).)*?<pagenum\b[^>]*>2</pagenum>', xml, re.S)
+
+
 def test_running_head_is_dropped_but_a_caps_paragraph_stays(tmp_path):
     """The old check only looked at one-line first/last paragraphs and matched
     a folio regex, so a running title set as its own line was read aloud on
