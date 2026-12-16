@@ -2253,6 +2253,42 @@ class DaisyGenerator(BookGenerator):
             sd_pages = [sd_pages]
         return sd_pages
 
+    # A page-number token embedded in joined paragraph text by the shared
+    # joining pass: the marker's HTML is this token, replaced here by a
+    # real <pagenum> element inside the paragraph.
+    PAGE_TOKEN_RE = re.compile('\x02page:(.*?)\x02')
+
+    def _write_items(self, daisy_book, items):
+        """Write joined content items into the DTBook."""
+        for item in items:
+            kind = item['kind']
+            if kind == 'marker':
+                name = item.get('name', '')
+                daisy_book.add_pagetarget(name, item.get('value', name))
+                continue
+            if kind not in ('para', 'heading'):
+                continue
+            # The shared item builder escapes text for HTML; DTBook text is
+            # serialized by ElementTree, so unescape it here.
+            text = html.unescape(item['text'])
+            if kind == 'heading':
+                daisy_book.add_tag('p', text)
+                continue
+            parts = []
+            pos = 0
+            for match in self.PAGE_TOKEN_RE.finditer(text):
+                if match.start() > pos:
+                    parts.append(('text', text[pos:match.start()]))
+                name = match.group(1)
+                parts.append(('pagenum', name, name))
+                pos = match.end()
+            if pos < len(text):
+                parts.append(('text', text[pos:]))
+            if any(part[0] == 'pagenum' for part in parts):
+                daisy_book.add_paragraph(parts)
+            else:
+                daisy_book.add_tag('p', text)
+
     def generate(self, daisy_book: "daisy.book.DaisyBook", alt_booktext=None):
         """
         Take a DaisyBook and fill it out data from the hOCR file, scandata,
@@ -2353,6 +2389,11 @@ class DaisyGenerator(BookGenerator):
         # reading order, as before. Neither book in our corpus records a
         # title pageType, so this never fires on them.
         before_title_page = True if self.scandata else False
+
+        # Collect the content first so paragraphs can be joined across page
+        # turns before anything is written. A -t page title starts a new
+        # chunk, so its navpoint heading never lands inside a joined paragraph.
+        chunks = [{'title': None, 'items': []}]
         for i, page in enumerate(hocr_iterator):
             # wrap in try/finally to ensure page.clear() is called
             try:
@@ -2364,13 +2405,16 @@ class DaisyGenerator(BookGenerator):
                 pageno = None
                 if page_scandata is not None:
                     pageno = page_scandata.get('pageNumber')
+
+                marker = None
                 if pageno is not None:
                     if contents is not None and pageno in contents:
-                        if pushed_navpoint:
-                            daisy_book.pop_navpoint()
-                        daisy_book.push_navpoint('level', 'h', contents[pageno])
-                        pushed_navpoint = True
-                    daisy_book.add_pagetarget(pageno, pageno)
+                        chunks.append({'title': contents[pageno], 'items': []})
+                    # Every page with a printed number keeps its target, even
+                    # when the page carries no text (skipped, blank, plate).
+                    marker = {'kind': 'marker', 'page': i,
+                              'name': pageno, 'value': pageno,
+                              'html': '\x02page:%s\x02' % pageno}
 
                 if page_scandata and page_scandata.get('pageType', '').lower() in (
                     'title',
@@ -2378,27 +2422,32 @@ class DaisyGenerator(BookGenerator):
                 ):
                     before_title_page = False
 
-                if page_scandata and page_scandata.get('addToAccessFormats') == 'false':
-                    continue
-
-                if before_title_page:
+                if before_title_page or (
+                    page_scandata
+                    and page_scandata.get('addToAccessFormats') == 'false'
+                ):
+                    if marker:
+                        chunks[-1]['items'].append(marker)
                     continue
 
                 items, _headings, _confidence, _words = self._page_items(
                     page, i, body_size)
-                for item in items:
-                    if item['kind'] not in ('para', 'heading'):
-                        continue
-                    # The shared item builder escapes text for HTML; DTBook
-                    # text is serialized by ElementTree, so unescape here, and
-                    # drop a trailing hyphen placeholder until the joining
-                    # pass handles words split across a page turn.
-                    text = html.unescape(item['text'])
-                    if text.endswith('\x7f'):
-                        text = text[:-1].rstrip()
-                    daisy_book.add_tag('p', text)
+                if marker:
+                    items.insert(0, marker)
+                chunks[-1]['items'].extend(items)
             finally:
                 pass
+
+        for chunk in chunks:
+            if chunk['title'] is not None:
+                if pushed_navpoint:
+                    daisy_book.pop_navpoint()
+                daisy_book.push_navpoint('level', 'h', chunk['title'])
+                pushed_navpoint = True
+            if not chunk['items']:
+                continue
+            self._write_items(daisy_book,
+                              self._join_paragraphs(chunk['items']))
 
         if pushed_navpoint:
             daisy_book.pop_navpoint()
