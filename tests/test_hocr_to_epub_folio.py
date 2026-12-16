@@ -18,8 +18,8 @@ import hocr.structure as structure
 def load_tool():
     here = dirname(__file__)
     loader = importlib.machinery.SourceFileLoader(
-        'hocr_to_epub', join(here, '..', 'bin', 'hocr-to-epub'))
-    spec = importlib.util.spec_from_loader('hocr_to_epub', loader)
+        'hocr_to_book', join(here, '..', 'bin', 'hocr-to-book'))
+    spec = importlib.util.spec_from_loader('hocr_to_book', loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
