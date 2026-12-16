@@ -626,7 +626,9 @@ def get_text_data_svg(
     # invert colors in dark mode
     svg_buf.write('@media (prefers-color-scheme: dark) {\n')
     svg_buf.write(' svg { background: #1b1b1b; }\n') # 10% white
-    svg_buf.write(' image { filter: invert(); }\n')
+    # TODO why not `hue-rotate(180deg)`
+    # svg_buf.write(' image { filter: invert(); }\n')
+    svg_buf.write(' image { filter: invert() hue-rotate(180deg); }\n')
     svg_buf.write('}\n')
     svg_buf.write('</style>\n')
     if epub_page_image_path:
@@ -823,7 +825,9 @@ def get_text_data_xhtml(
 
     # invert image colors in dark mode
     html_buf.write('@media (prefers-color-scheme: dark) {\n')
-    html_buf.write(' div.page { filter: invert(); }\n')
+    # TODO why not `hue-rotate(180deg)`
+    # html_buf.write(' div.page { filter: invert(); }\n')
+    html_buf.write(' div.page { filter: invert() hue-rotate(180deg); }\n')
     html_buf.write('}\n')
 
     # monospace fonts have an average character aspect ratio of 6:10
@@ -2127,7 +2131,9 @@ def process_files_hocr2epubfxl(args):
         html_buf.write(b' vertical-align: top;\n')
         html_buf.write(b'}\n')
         html_buf.write(b'@media (prefers-color-scheme: dark) {\n')
-        html_buf.write(b' div.page { filter: invert(); }\n')
+        # TODO why not `hue-rotate(180deg)`
+        # html_buf.write(b' div.page { filter: invert(); }\n')
+        html_buf.write(b' div.page { filter: invert() hue-rotate(180deg); }\n')
         html_buf.write(b'}\n')
         html_buf.write(b'div.p, div.p > div, span {\n')
         html_buf.write(b' font-family: monospace;\n')
