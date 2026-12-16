@@ -534,6 +534,36 @@ class BookGenerator(object):
                                         'top_y': y0})
         return page_items, page_headings, page_confidence, words_on_page
 
+    def _set_page_numbers(self, sd_pages):
+        """Map leaf -> printed page number from the scandata page entries.
+
+        Skips leaves excluded from the access formats. Used as-is (no
+        interpolation), then deduplicated against the pageNumData assertions
+        below.
+        """
+        self.page_numbers = {}
+        self.asserted_leaf_numbers = {}
+        for p in sd_pages:
+            if str(p.get('addToAccessFormats', 'true')).lower() == 'false':
+                continue
+            num = str(p.get('pageNumber') or '').strip()
+            if num:
+                self.page_numbers[int(p['@leafNum'])] = num
+        # pageNumData assertions: the page-number tool's confirmed
+        # anchors. They win over the interpolated page entries.
+        asrt = self.scandata.get('book', {}).get('pageNumData', {})
+        if isinstance(asrt, dict):
+            for assertion in asrt.get('assertion') or []:
+                if not isinstance(assertion, dict):
+                    continue
+                leaf = assertion.get('leafNum')
+                num = (assertion.get('pageNum') or '').strip()
+                if leaf is None or not num:
+                    continue
+                self.asserted_leaf_numbers[int(leaf)] = num
+        self.page_numbers = self._reconcile_duplicate_page_numbers(
+            self.page_numbers)
+
     def _reconcile_duplicate_page_numbers(self, page_numbers):
         """Resolve duplicated printed numbers to a single leaf.
 
@@ -1391,32 +1421,7 @@ class EpubGenerator(BookGenerator):
                     self.cover_pages = []
                     break
 
-            # Map leaf -> printed page number from the scandata page entries,
-            # skipping leaves excluded from access formats. Used as-is (no
-            # interpolation), then deduplicated against the pageNumData
-            # assertions below.
-            self.page_numbers = {}
-            self.asserted_leaf_numbers = {}
-            for p in sd_pages:
-                if str(p.get('addToAccessFormats', 'true')).lower() == 'false':
-                    continue
-                num = str(p.get('pageNumber') or '').strip()
-                if num:
-                    self.page_numbers[int(p['@leafNum'])] = num
-            # pageNumData assertions: the page-number tool's confirmed
-            # anchors. They win over the interpolated page entries.
-            asrt = self.scandata.get('book', {}).get('pageNumData', {})
-            if isinstance(asrt, dict):
-                for assertion in asrt.get('assertion') or []:
-                    if not isinstance(assertion, dict):
-                        continue
-                    leaf = assertion.get('leafNum')
-                    num = (assertion.get('pageNum') or '').strip()
-                    if leaf is None or not num:
-                        continue
-                    self.asserted_leaf_numbers[int(leaf)] = num
-            self.page_numbers = self._reconcile_duplicate_page_numbers(
-                self.page_numbers)
+            self._set_page_numbers(sd_pages)
         else:
             self.skip_pages = []
             self.cover_pages = []
@@ -2152,6 +2157,15 @@ class DaisyGenerator(BookGenerator):
         self.scandata = (
             scandata_parse(scandata_xml_file_path) if scandata_xml_file_path else None
         )
+        if self.scandata:
+            self.skip_pages = (
+                scandata_get_skip_pages(self.scandata)
+                if scandata_get_skip_pages is not None else []
+            )
+            self._set_page_numbers(self.get_scandata_pages())
+        else:
+            self.skip_pages = []
+            self.page_numbers = {}
         self.toc_xml_file_path = toc_xml_file_path
 
         # TODO: use derivermodule metadata parsing; return rather than set in the process function.
@@ -2239,63 +2253,6 @@ class DaisyGenerator(BookGenerator):
             sd_pages = [sd_pages]
         return sd_pages
 
-
-    # TODO: candidate for removal/refactor
-    def par_is_pageno_header_footer_hocr(self, par) -> bool:
-        if len(par['lines']) != 1:
-            return False
-
-        line = par['lines'][0]
-
-        line_text = hocr.text.hocr_paragraph_text({'lines': [line]})
-        if re.match(
-            r'[\[li] *[0-9afhiklmnouvx^]*[0-9][0-9afhiklmnouvx^]* *[\]ijl1]', line_text
-        ):
-            return True
-        if re.match(r'[\[li] *[xiv]* *[\]ijl1]', line_text):
-            return True
-
-        for word in line['words']:
-            if word['fontsize'] > 40:
-                continue
-            if daisy.util.roman_to_num(word['text'].lower()) > 0:
-                return True
-            # common OCR errors
-            if re.match('[0-9io]+', word['text']):
-                return True
-            if re.match('[0-9afhiklmnouvx^]*[0-9][0-9afhiklmnouvx^]*', word['text']):
-                return True
-
-        return False
-
-    # TODO: candidate for removal/refactor
-    def our_hocr_paragraph_text(self, paragraph):
-        par_text = ''
-
-        for line in paragraph['lines']:
-            if par_text[-2:] == '- ':
-                par_text = par_text[:-2]
-
-            line_words = ''
-            for word in line['words']:
-                if word['text'].endswith(' '):
-                    line_words += word['text']
-                else:
-                    line_words += word['text'] + ' '
-
-            # Encode
-            line_words = line_words.encode('utf-8')
-
-            # Write out
-            if line_words:
-                par_text += line_words.decode('utf-8')
-
-        if par_text:
-            # Strip last space
-            par_text = par_text[:-1]
-
-        return par_text
-
     def generate(self, daisy_book: "daisy.book.DaisyBook", alt_booktext=None):
         """
         Take a DaisyBook and fill it out data from the hOCR file, scandata,
@@ -2379,6 +2336,17 @@ class DaisyGenerator(BookGenerator):
 
         pushed_navpoint = False
 
+        body_size = self._compute_body_size()
+
+        # Running heads, embedded folios and other lines that repeat at the
+        # head or foot of the page are furniture: the same pass the EPUB
+        # deriver runs, using the scan data and page geometry.
+        self.furniture_drop = self._collect_running_heads(body_size)
+        if self.furniture_drop:
+            print('Running-head furniture: dropping %d lines on %d pages'
+                  % (len(self.furniture_drop),
+                     len({page for page, _norm in self.furniture_drop})))
+
         hocr_iterator = hocr.parse.hocr_page_iterator(hocr_file)
 
         # Pages before the scan data's title page are dropped from the
@@ -2416,30 +2384,19 @@ class DaisyGenerator(BookGenerator):
                 if before_title_page:
                     continue
 
-                first_par = True
-                saw_pageno_header_footer = False
-
-                pars = list(hocr.parse.hocr_page_to_word_data(page))
-
-                for paridx, par in enumerate(pars):
-                    # First paragraph
-                    if first_par and self.par_is_pageno_header_footer_hocr(par):
-                        saw_pageno_header_footer = True
-                        first_par = False
+                items, _headings, _confidence, _words = self._page_items(
+                    page, i, body_size)
+                for item in items:
+                    if item['kind'] not in ('para', 'heading'):
                         continue
-                    first_par = False
-
-                    # Last paragraph
-                    if (
-                        not saw_pageno_header_footer
-                        and paridx == len(pars) - 1
-                        and self.par_is_pageno_header_footer_hocr(par)
-                    ):
-                        saw_pageno_header_footer = True
-                        continue
-
-                    par_text = self.our_hocr_paragraph_text(par)
-                    daisy_book.add_tag('p', par_text)
+                    # The shared item builder escapes text for HTML; DTBook
+                    # text is serialized by ElementTree, so unescape here, and
+                    # drop a trailing hyphen placeholder until the joining
+                    # pass handles words split across a page turn.
+                    text = html.unescape(item['text'])
+                    if text.endswith('\x7f'):
+                        text = text[:-1].rstrip()
+                    daisy_book.add_tag('p', text)
             finally:
                 pass
 
