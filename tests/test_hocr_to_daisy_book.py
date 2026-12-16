@@ -8,6 +8,8 @@ DTBook it produces.
 import importlib.machinery
 import importlib.util
 import re
+import shutil
+import subprocess
 import zipfile
 from os.path import dirname, join
 
@@ -148,3 +150,63 @@ def test_running_head_is_dropped_but_a_caps_paragraph_stays(tmp_path):
     assert 'heading repeated' not in xml
     assert 'AN IMPORTANT NOTE IN CAPS' in xml
     assert xml.count('quick brown fox') == 4
+
+
+def nav_labels(ncx):
+    navmap = ncx.split('<navMap', 1)[-1].split('</navMap>', 1)[0]
+    return [re.sub(r'\s+', ' ', t).strip()
+            for t in re.findall(r'<navLabel>\s*<text>(.*?)</text>', navmap, re.S)]
+
+
+def test_sections_are_flat_navpoints_and_front_matter_is_one_entry(tmp_path):
+    """The menu used to have one 'Book' entry and no chapters. Detected
+    sections become level1/h1 navpoints; unlabelled opening pages become one
+    Front matter entry with display lines as bridgeheads, not menu entries."""
+    body = 'The quick brown fox jumps over the lazy dog today.'
+    pages = [
+        page([('A BOOK TITLE', 200, 60), ('Copyright 2024 by the author.', 500, 30)]),
+        page([('PREFACE', 200, 60), (body, 500, 30)]),
+        page([('CHAPTER I', 200, 30), (body, 500, 30)]),
+        page([('CHAPTER II', 200, 30), (body, 500, 30)]),
+    ]
+    xml, ncx = build(tmp_path, pages, scandata(['i', '1', '2', '3']))
+
+    assert nav_labels(ncx)[-4:] == \
+        ['Front matter', 'Preface', 'Chapter I', 'Chapter II']
+    assert re.search(r'<bridgehead\b[^>]*>A BOOK TITLE</bridgehead>', xml)
+    assert re.search(r'<p\b[^>]*>Copyright 2024 by the author\.</p>', xml)
+    assert re.search(r'<h1\b[^>]*>PREFACE</h1>', xml)
+    assert re.search(r'<h1\b[^>]*>CHAPTER I</h1>', xml)
+    assert len(re.findall(r'<pageTarget\b', ncx)) == 4
+    assert 'This book has chapter navigation.' in xml
+
+
+def test_a_book_with_no_chapters_gets_page_range_entries(tmp_path):
+    """Nothing recognised must not leave the menu with a lone Book entry:
+    the EPUB page fallback is used, and the notice does not claim chapters."""
+    body = 'One two three four five six seven eight nine ten.'
+    pages = [page([(body, 500, 30)]) for _ in range(60)]
+    xml, ncx = build(tmp_path, pages, scandata([str(i + 1) for i in range(60)]))
+
+    assert nav_labels(ncx)[-3:] == \
+        ['Pages 1\u201320', 'Pages 21\u201340', 'Pages 41\u201360']
+    assert 'Front matter' not in nav_labels(ncx)
+    assert 'This book has chapter navigation.' not in xml
+
+
+def test_the_dtbook_validates_against_the_bundled_dtd(tmp_path):
+    """The inline pagenum and front matter markup must stay legal DTBook."""
+    if not shutil.which('xmllint'):
+        return
+    pages = [
+        page([('A BOOK TITLE', 200, 60), ('Copyright 2024 by the author.', 500, 30)]),
+        page([('CHAPTER I', 200, 30), ('The sentence runs across the', 500, 30)]),
+        page([('page turn and ends here.', 500, 30)]),
+    ]
+    xml, _ncx = build(tmp_path, pages, scandata(['i', '1', '2']))
+    (tmp_path / 'book.xml').write_text(xml)
+    shutil.copy(join(dirname(__file__), '..', 'hocr', 'daisy', 'daisy_files',
+                     'dtbook-2005-3.dtd'), tmp_path / 'dtbook-2005-3.dtd')
+    proc = subprocess.run(['xmllint', '--valid', '--noout', 'book.xml'],
+                          cwd=str(tmp_path), capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr

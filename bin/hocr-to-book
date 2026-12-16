@@ -2258,8 +2258,14 @@ class DaisyGenerator(BookGenerator):
     # real <pagenum> element inside the paragraph.
     PAGE_TOKEN_RE = re.compile('\x02page:(.*?)\x02')
 
-    def _write_items(self, daisy_book, items):
-        """Write joined content items into the DTBook."""
+    def _write_items(self, daisy_book, items, bridges=False):
+        """Write joined content items into the DTBook.
+
+        In front matter (preamble and named front-matter pieces) lines that
+        classified as headings but did not open a section are display lines:
+        written as <bridgehead>, shown but not a heading in the menu. Inside
+        chapters such lines stay plain paragraphs, because the menu is flat.
+        """
         for item in items:
             kind = item['kind']
             if kind == 'marker':
@@ -2272,7 +2278,7 @@ class DaisyGenerator(BookGenerator):
             # serialized by ElementTree, so unescape it here.
             text = html.unescape(item['text'])
             if kind == 'heading':
-                daisy_book.add_tag('p', text)
+                daisy_book.add_tag('bridgehead' if bridges else 'p', text)
                 continue
             parts = []
             pos = 0
@@ -2288,6 +2294,54 @@ class DaisyGenerator(BookGenerator):
                 daisy_book.add_paragraph(parts)
             else:
                 daisy_book.add_tag('p', text)
+
+    def _cap_section_sizes(self, sections, limit=MAX_SECTION_BYTES):
+        """A DTBook is one file whatever the section count; capping a section
+        for size would only invent 'continued' entries in the menu."""
+        return sections
+
+    def _write_sections(self, daisy_book, sections):
+        """Write the book as a flat menu of level1 navpoints.
+
+        The sections come from the same grouping the EPUB deriver uses. The
+        opening pages that carry no label of their own get one "Front
+        matter" entry (or "Start" when nothing else was recognised); named
+        front-matter pieces and chapters each get their own entry.
+        """
+        single_preamble = (
+            len(sections) == 1 and sections[0]['kind'] == 'preamble')
+        for section in sections:
+            items = section['items']
+            kind = section['kind']
+            if kind == 'preamble':
+                label = 'Start' if single_preamble else 'Front matter'
+                heading_text = label
+            else:
+                heading_text = section.get('toc_title') or section['title'] or ''
+                label = hocr.structure.label_case(heading_text)
+            if section['title'] is not None and items and \
+                    items[0]['kind'] == 'heading' and \
+                    items[0]['level'] == 1 and \
+                    self._clean_heading_title(
+                        html.unescape(items[0]['text'])) == section['title']:
+                # The opening heading is what this navpoint's h1 says now.
+                items = items[1:]
+            has_text = any(item['kind'] in ('para', 'heading')
+                           for item in items)
+            if not has_text:
+                # Only page numbers (skipped or blank pages): keep their
+                # page targets without putting an empty entry in the menu.
+                if items:
+                    self._write_items(daisy_book,
+                                      self._join_paragraphs(items))
+                continue
+            daisy_book.push_navpoint('level', 'h', heading_text, label=label)
+            self._write_items(
+                daisy_book,
+                self._join_paragraphs(items),
+                bridges=(kind in ('preamble', 'front')),
+            )
+            daisy_book.pop_navpoint()
 
     def generate(self, daisy_book: "daisy.book.DaisyBook", alt_booktext=None):
         """
@@ -2314,6 +2368,95 @@ class DaisyGenerator(BookGenerator):
         if author is None:
             author = ''
 
+        body_size = self._compute_body_size()
+
+        # Running heads, embedded folios and other lines that repeat at the
+        # head or foot of the page are furniture: the same pass the EPUB
+        # deriver runs, using the scan data and page geometry.
+        self.furniture_drop = self._collect_running_heads(body_size)
+        if self.furniture_drop:
+            print('Running-head furniture: dropping %d lines on %d pages'
+                  % (len(self.furniture_drop),
+                     len({page for page, _norm in self.furniture_drop})))
+
+        chunks = None
+        sections = None
+        has_chapters = False
+        if alt_booktext is None:
+            hocr_iterator = hocr.parse.hocr_page_iterator(hocr_file)
+            # Pages before the scan data's title page are dropped from the
+            # reading order, as before. Both books in our corpus record a
+            # title pageType, so reading starts there; earlier pages still
+            # keep their page targets.
+            before_title_page = True if self.scandata else False
+            page_data = []
+            for i, page in enumerate(hocr_iterator):
+                # wrap in try/finally to ensure page.clear() is called
+                try:
+                    page_scandata = self.get_page_scandata(i)
+                    pageno = None
+                    if page_scandata is not None:
+                        pageno = page_scandata.get('pageNumber')
+
+                    marker = None
+                    if pageno is not None:
+                        # Every page with a printed number keeps its target,
+                        # even when the page carries no text (skipped, blank,
+                        # plate). The marker opens the page's content so the
+                        # joining pass can move it to the join point.
+                        marker = {'kind': 'marker', 'page': i,
+                                  'name': pageno, 'value': pageno,
+                                  'html': '\x02page:%s\x02' % pageno}
+
+                    if page_scandata and page_scandata.get('pageType', '').lower() in (
+                        'title',
+                        'title page',
+                    ):
+                        before_title_page = False
+
+                    skipped = before_title_page or (
+                        page_scandata
+                        and page_scandata.get('addToAccessFormats') == 'false'
+                    )
+                    if skipped:
+                        items = [marker] if marker else []
+                        headings = []
+                    else:
+                        items, headings, _confidence, _words = self._page_items(
+                            page, i, body_size)
+                        if marker:
+                            items.insert(0, marker)
+                    page_data.append({
+                        'page': i, 'pageno': pageno, 'items': items,
+                        'headings': headings,
+                        'has_words': any(it['kind'] in ('para', 'heading')
+                                         for it in items),
+                        'has_images': False,
+                    })
+                finally:
+                    pass
+
+            if contents is not None:
+                # Legacy -t/--toc path: page titles from the TOC file become
+                # the navpoints, kept working for callers that pass one.
+                chunks = [{'title': None, 'items': []}]
+                for data in page_data:
+                    pageno = data['pageno']
+                    if pageno is not None and pageno in contents:
+                        chunks.append({'title': contents[pageno], 'items': []})
+                    chunks[-1]['items'].extend(data['items'])
+                has_chapters = any(chunk['title'] is not None
+                                   for chunk in chunks)
+            else:
+                sections = self._group_sections(page_data, body_size)
+                # Only claim chapter navigation when chapter openings were
+                # really found; page-range fallback sections are not chapters.
+                has_chapters = any(
+                    section['kind'] == 'chapter' and section['headings'] and
+                    any(it['kind'] in ('para', 'heading')
+                        for it in section['items'])
+                    for section in sections)
+
         daisy_book.push_tag('frontmatter')
         daisy_book.add_tag('doctitle', title)
         daisy_book.add_tag('docauthor', author)
@@ -2339,7 +2482,7 @@ class DaisyGenerator(BookGenerator):
         if self.scandata and self.has_pagenos():
             has_nav = True
             daisy_book.add_tag('p', "This book has page navigation.")
-        if contents is not None:
+        if has_chapters:
             has_nav = True
             daisy_book.add_tag('p', "This book has chapter navigation.")
         if not has_nav:
@@ -2367,93 +2510,25 @@ class DaisyGenerator(BookGenerator):
         daisy_book.pop_tag()
         daisy_book.push_tag('bodymatter')
 
-        if contents is None:
+        if alt_booktext is not None:
             daisy_book.push_navpoint('level', 'h', 'Book')
-
-        pushed_navpoint = False
-
-        body_size = self._compute_body_size()
-
-        # Running heads, embedded folios and other lines that repeat at the
-        # head or foot of the page are furniture: the same pass the EPUB
-        # deriver runs, using the scan data and page geometry.
-        self.furniture_drop = self._collect_running_heads(body_size)
-        if self.furniture_drop:
-            print('Running-head furniture: dropping %d lines on %d pages'
-                  % (len(self.furniture_drop),
-                     len({page for page, _norm in self.furniture_drop})))
-
-        hocr_iterator = hocr.parse.hocr_page_iterator(hocr_file)
-
-        # Pages before the scan data's title page are dropped from the
-        # reading order, as before. Neither book in our corpus records a
-        # title pageType, so this never fires on them.
-        before_title_page = True if self.scandata else False
-
-        # Collect the content first so paragraphs can be joined across page
-        # turns before anything is written. A -t page title starts a new
-        # chunk, so its navpoint heading never lands inside a joined paragraph.
-        chunks = [{'title': None, 'items': []}]
-        for i, page in enumerate(hocr_iterator):
-            # wrap in try/finally to ensure page.clear() is called
-            try:
-                if alt_booktext is not None:
-                    daisy_book.add_tag('p', alt_booktext)
-                    break
-
-                page_scandata = self.get_page_scandata(i)
-                pageno = None
-                if page_scandata is not None:
-                    pageno = page_scandata.get('pageNumber')
-
-                marker = None
-                if pageno is not None:
-                    if contents is not None and pageno in contents:
-                        chunks.append({'title': contents[pageno], 'items': []})
-                    # Every page with a printed number keeps its target, even
-                    # when the page carries no text (skipped, blank, plate).
-                    marker = {'kind': 'marker', 'page': i,
-                              'name': pageno, 'value': pageno,
-                              'html': '\x02page:%s\x02' % pageno}
-
-                if page_scandata and page_scandata.get('pageType', '').lower() in (
-                    'title',
-                    'title page',
-                ):
-                    before_title_page = False
-
-                if before_title_page or (
-                    page_scandata
-                    and page_scandata.get('addToAccessFormats') == 'false'
-                ):
-                    if marker:
-                        chunks[-1]['items'].append(marker)
-                    continue
-
-                items, _headings, _confidence, _words = self._page_items(
-                    page, i, body_size)
-                if marker:
-                    items.insert(0, marker)
-                chunks[-1]['items'].extend(items)
-            finally:
-                pass
-
-        for chunk in chunks:
-            if chunk['title'] is not None:
-                if pushed_navpoint:
-                    daisy_book.pop_navpoint()
-                daisy_book.push_navpoint('level', 'h', chunk['title'])
-                pushed_navpoint = True
-            if not chunk['items']:
-                continue
-            self._write_items(daisy_book,
-                              self._join_paragraphs(chunk['items']))
-
-        if pushed_navpoint:
+            daisy_book.add_tag('p', alt_booktext)
             daisy_book.pop_navpoint()
-
-        if contents is None:
-            daisy_book.pop_navpoint()  # level1
+        elif chunks is not None:
+            pushed_navpoint = False
+            for chunk in chunks:
+                if chunk['title'] is not None:
+                    if pushed_navpoint:
+                        daisy_book.pop_navpoint()
+                    daisy_book.push_navpoint('level', 'h', chunk['title'])
+                    pushed_navpoint = True
+                if chunk['items']:
+                    self._write_items(
+                        daisy_book, self._join_paragraphs(chunk['items']))
+            if pushed_navpoint:
+                daisy_book.pop_navpoint()
+        else:
+            self._write_sections(daisy_book, sections)
 
         daisy_book.pop_tag()
         daisy_book.push_tag('rearmatter')
@@ -2461,7 +2536,6 @@ class DaisyGenerator(BookGenerator):
         daisy_book.add_tag('p', 'End of book')
         daisy_book.pop_tag()
         daisy_book.pop_tag()
-
 
 def run_epub(args):
     if not args.infile:

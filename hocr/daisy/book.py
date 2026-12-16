@@ -167,12 +167,12 @@ class DaisyBook:
         ltag: str,
         htag: str,
         text: str,
+        label: Optional[str] = None,
     ) -> ET.Element:
         level = str(len(self.navpoint_stack))
         level_id_str = self.push_tag(ltag + level)
-        htag_id_str, htag_dtb_el = self.add_tag(
-            htag + level, text, smil_attrs={'customTest': 'headerCustomTest'}
-        )
+        # A navpoint heading is content: no customTest hiding it from playback.
+        htag_id_str, htag_dtb_el = self.add_tag(htag + level, text)
         current_navpoint_el = self.navpoint_stack[-1]
         navpoint_el = ET.SubElement(
             current_navpoint_el,
@@ -184,18 +184,22 @@ class DaisyBook:
             },
         )
         navlabel_el = ET.SubElement(navpoint_el, 'navLabel')
-        ET.SubElement(navlabel_el, 'text').text = text
+        ET.SubElement(navlabel_el, 'text').text = (
+            label if label is not None else text
+        )
         ET.SubElement(
             navpoint_el, 'content', {'src': self.smil_file + '#' + htag_id_str}
         )
         self.nav_number += 1
         return navpoint_el
 
-    def push_navpoint(self, ltag: str, htag: str, text: str) -> None:
+    def push_navpoint(
+        self, ltag: str, htag: str, text: str, label: Optional[str] = None
+    ) -> None:
         self.current_depth += 1
         if self.current_depth > self.depth:
             self.depth = self.current_depth
-        navpoint_el = self.add_navpoint(ltag, htag, text)
+        navpoint_el = self.add_navpoint(ltag, htag, text, label)
         self.navpoint_stack.append(navpoint_el)
 
     def pop_navpoint(self) -> ET.Element:
@@ -511,11 +515,6 @@ def make_smil(book_id: str) -> Tuple[ET.ElementTree, ET.Element]:
         'customTest',
         {'id': 'pagenumCustomTest', 'defaultState': 'false', 'override': 'visible'},
     )
-    ET.SubElement(
-        customattributes_el,
-        'customTest',
-        {'id': 'headerCustomTest', 'defaultState': 'false', 'override': 'visible'},
-    )
 
     body_el = ET.SubElement(root_el, 'body')
     seq_el = ET.SubElement(body_el, 'seq', {'id': 'toplevel_seq_id'})
@@ -536,16 +535,6 @@ def make_ncx(
         'smilCustomTest',
         {
             'id': 'pagenumCustomTest',
-            'defaultState': 'false',
-            'override': 'visible',
-            'bookStruct': 'PAGE_NUMBER',
-        },
-    )
-    ET.SubElement(
-        head_el,
-        'smilCustomTest',
-        {
-            'id': 'headerCustomTest',
             'defaultState': 'false',
             'override': 'visible',
             'bookStruct': 'PAGE_NUMBER',
