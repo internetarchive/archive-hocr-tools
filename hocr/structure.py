@@ -12,6 +12,7 @@ shape they already have.
 """
 
 import re
+import unicodedata
 from collections import Counter
 
 # Structural vocabulary. English only for now; non-English chapter words
@@ -223,9 +224,23 @@ def _capitalize_token(token):
 DIGITS_TOKEN_RE = re.compile(r'^\d{1,4}$')
 # Length is checked separately (see ``is_roman_numeral``), so one pattern
 # covers both a short folio and a long chapter numeral.
-ROMAN_TOKEN_RE = re.compile(r'^[ivxlcdm]{1,15}$', re.I)
+ROMAN_TOKEN_RE = re.compile(r'^[ivxlcdm]{1,15}$', re.I | re.A)
 _ROMAN_VALUES = {'i': 1, 'v': 5, 'x': 10, 'l': 50,
                  'c': 100, 'd': 500, 'm': 1000}
+
+
+def fold(text):
+    """Fold text to lowercase ASCII-compatible form for numeral matching.
+
+    Uppercasing first maps OCR's dotless i (U+0131) to I, NFKD splits off
+    combining marks and compatibility forms (fullwidth, mathematical italic,
+    Roman numeral symbols), and the marks are dropped before case folding.
+    """
+    text = (text or '').upper()
+    text = unicodedata.normalize('NFKD', text)
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return text.lower().casefold()
+
 
 # Common OCR confusions inside folio tokens ("3O" for "30", "I5" for "15").
 _FOLIO_CONFUSIONS = str.maketrans({'O': '0', 'o': '0', 'l': '1', 'I': '1'})
@@ -240,7 +255,7 @@ def is_roman_numeral(token, max_len=5):
     ``max_len`` is 5 because a printed folio is short; callers that mean
     chapter numerals ("XXVIII") pass a larger bound.
     """
-    low = token.lower()
+    low = fold(token)
     if len(low) > max_len or not ROMAN_TOKEN_RE.match(low):
         return False
     values = [_ROMAN_VALUES[c] for c in low]
@@ -296,7 +311,7 @@ def roman_value(token):
     "mxmi", and a misread folio must not become chapter four. Round-tripping
     through the canonical spelling is what tells them apart.
     """
-    token = (token or '').strip().lower()
+    token = fold(token).strip()
     if not token or not ROMAN_TOKEN_RE.match(token):
         return None
     total = 0
@@ -359,8 +374,8 @@ def folio_matches_token(numeral, folio):
     losing a leading digit is a common OCR failure; a roman numeral has to
     match exactly, since its letters are ordinary letters elsewhere.
     """
-    numeral = (numeral or '').strip().lower()
-    folio = (folio or '').strip().lower()
+    numeral = fold(numeral).strip()
+    folio = fold(folio).strip()
     if not numeral or not folio:
         return False
     variant = numeral.translate(_FOLIO_CONFUSIONS)
@@ -395,7 +410,7 @@ def carries_folio(text, folio):
     callers require several folio-carrying occurrences before treating a
     recurring phrase as a running-head family.
     """
-    folio = (folio or '').strip().lower()
+    folio = fold(folio).strip()
     if not folio:
         return False
     tokens = (text or '').split()
@@ -403,7 +418,9 @@ def carries_folio(text, folio):
         return False
     for token in (tokens[0], tokens[-1]):
         variants = {token.lower(),
-                    token.translate(_FOLIO_CONFUSIONS).lower()}
+                    fold(token),
+                    token.translate(_FOLIO_CONFUSIONS).lower(),
+                    fold(token.translate(_FOLIO_CONFUSIONS))}
         if any(variant == folio for variant in variants if variant):
             return True
     return False
@@ -433,10 +450,10 @@ def split_folio_token(text, folio):
     tokens = text.split()
     if not tokens:
         return None, ''
-    folio = (folio or '').strip().lower()
+    folio = fold(folio).strip()
     for idx in (0, -1):
         token = tokens[idx]
-        low = token.lower()
+        low = fold(token)
         # Folio digits, tolerating common OCR confusions ("3O" for "30",
         # "I5" for "15").
         variant = token.translate(_FOLIO_CONFUSIONS)

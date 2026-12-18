@@ -1,6 +1,6 @@
 import pytest
 
-from hocr.structure import (body_size, carries_folio, classify,
+from hocr.structure import (body_size, carries_folio, classify, fold,
                             front_matter_type, is_caps_heading,
                             is_mostly_caps, is_roman_numeral,
                             is_toc_entry, normalize_head_text,
@@ -133,10 +133,28 @@ def test_is_toc_entry(text, expected):
         ('lid', False),
         ('', False),
         ('hello', False),
+        # OCR's dotless i and Unicode numeral/fullwidth forms.
+        ('x\u0131x', True),
+        ('\u2169\u2168', True),
+        ('\uff58\uff49', True),
     ],
 )
 def test_is_roman_numeral(token, expected):
     assert is_roman_numeral(token) is expected
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('x\u0131x', 'xix'),
+        ('\u0130stanbul', 'istanbul'),
+        ('caf\u00e9', 'cafe'),
+        ('\u2148', 'i'),
+        ('\uff49', 'i'),
+    ],
+)
+def test_fold(text, expected):
+    assert fold(text) == expected
 
 
 def test_normalize_head_text():
@@ -159,6 +177,7 @@ def test_normalize_head_text():
         # Roman folios are removed even when the printed number is unknown.
         ('PREFACE. xi', '', 'xi', 'PREFACE.'),
         ('X PREFACE.', '', 'x', 'PREFACE.'),
+        ('PREFACE. x\u0131', '', 'xi', 'PREFACE.'),
         # A chapter number that is not the folio is kept...
         ('CHAPTER 12', '57', None, 'CHAPTER 12'),
         # ...unless it appears inside the printed folio.
@@ -181,6 +200,7 @@ def test_split_folio_token(text, folio, numeral, rest):
         ('CHAPTER 1', '1', True),                  # heading on page 1
         ('PRIDE AND PREJUDICE.', '29', False),
         ('PREFACE. xi', '', False),
+        ('PREFACE. x\u0131', 'xi', True),
         ('', '9', False),
     ],
 )
