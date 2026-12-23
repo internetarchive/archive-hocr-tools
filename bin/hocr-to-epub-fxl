@@ -832,7 +832,8 @@ def get_text_data_xhtml(
     html_buf.write(viewport_meta(page_w, page_h))
     # set metadata: title
     html_buf.write(f'<title>{escape(args.doc_title)} (page {page_num})</title>\n')
-    html_buf.write(f'<meta name="generator" content="{GENERATOR_NAME}" />\n')
+    # no, declaring the generator in all page files produces too much diff noise
+    # html_buf.write(f'<meta name="generator" content="{GENERATOR_NAME}" />\n')
 
     if args.canonical_url_base:
         # set metadata: canonical URL
