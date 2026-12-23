@@ -428,3 +428,132 @@ Added the canonical link at `bin/hocr-to-epub-fxl:2070`:
 ```
 
 Emitted only when `--canonical-url-base` is supplied. Compilation and XML checks passed.
+
+> i have tried to validate a generated EPUB file with [https://github.com/veripublica/epubveri](https://github.com/veripublica/epubveri), but it shows these errors in our generated OEBPS/content.opf file, see the "FIXME ERROR" comments:
+> ```xml
+> <?xml version='1.0' encoding='utf-8'?>
+> <package version='3.0'
+>  xmlns='http://www.idpf.org/2007/opf'
+>  unique-identifier='bookid'
+>  id="package-document"
+>  prefix="iana: https://www.iana.org/assignments/relation/"
+> >
+>   <metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>
+>
+> <!-- FIXME ERROR RSC-005: @refines target "package-document" does not exist [OEBPS/content.opf:9:1] -->
+> <!--
+> <link rel="iana:canonical" refines="#package-document" href="https://milahu.github.io/shawn-baker-die-fleischfresser-diaet-2021/OEBPS/content.opf"/>
+> -->
+>
+> <!-- FIXME ERROR OPF-027: unknown link relationship 'canonical' [OEBPS/content.opf:12:1] -->
+> <!--
+> <link rel="canonical" href="https://milahu.github.io/shawn-baker-die-fleischfresser-diaet-2021/OEBPS/content.opf"/>
+> -->
+>
+> <!-- no error -->
+> <meta refines="OEBPS/content.opf" property="schema:url">https://milahu.github.io/shawn-baker-die-fleischfresser-diaet-2021/OEBPS/content.opf</meta>
+> ```
+>
+> so i guess we should just use the `<meta refines="OEBPS/content.opf"` version, where `OEBPS/content.opf` is the file path relative to the EPUB root directory (this makes most sense to me)
+
+<details><summary>2 previous messages</summary>
+
+> I’ll check how EPUB resolves `refines` and what epubveri validates. The key question is whether `OEBPS/content.opf` would resolve to `OEBPS/OEBPS/content.opf`.
+>
+> <details><summary>Ran 2 commands, searched the web</summary>
+>
+> - Ran `sed -n '1916,1932p;2039,2050p' bin/hocr-to-epub-fxl; which epubveri epubcheck; ls -d ../*epub*`
+>
+> Searched the web for `https://github.com/veripublica/epubveri`
+>
+> - Ran `python3 - <<'PY'
+> from pathlib import Path
+> p=Path('bin/hocr-to-epub-fxl')
+> s=p.read_text()
+> a=s.index('        package_attrs = ""')
+> b=s.index('            opf_url =',a)
+> s=s[:a]+'        if args.canonical_url_base:\n'+s[b:]
+> a=s.index('            metadata_xml += f\'<link rel="iana:canonical"')
+> b=s.index('        for url in args.source_url:',a)
+> s=s[:a]+'''            # refines resolves relative to the package document (EPUB 3.3 §5.2).
+>             metadata_xml += f'<meta refines="./content.opf" property="schema:url">{escape(opf_url)}</meta>\\n'
+> '''+s[b:]
+> s=s.replace('            f"{package_attrs}"\n','')
+> p.write_text(s)
+> PY
+> python3 -m py_compile bin/hocr-to-epub-fxl && git diff --check && python3 - <<'PY'
+> import urllib.parse, textwrap, types, xml.etree.ElementTree as ET
+> from xml.sax.saxutils import escape
+> s=open('bin/hocr-to-epub-fxl').read()
+> a=s.index('        metadata_xml = ""')
+> for base in ['', 'https://example.org/a & b/']:
+>     args=types.SimpleNamespace(canonical_url_base=base)
+>     exec(textwrap.dedent(s[a:s.index('        for url in args.source_url:',a)]))
+>     if base:
+>         node=ET.fromstring(metadata_xml)
+>         assert node.text=='https://example.org/a%20&%20b/OEBPS/content.opf'
+>         assert urllib.parse.urljoin(node.text,node.get('refines'))==node.text
+>     else: assert not metadata_xml
+> assert 'package_attrs' not in s
+> PY`
+>
+> </details>
+</details>
+
+Switched to `schema:url` and removed the package ID and IANA prefix.
+
+```xml
+<meta refines="./content.opf" property="schema:url">https://example.org/book/OEBPS/content.opf</meta>
+```
+
+I used `./content.opf` because [EPUB 3.3 §5.2](https://www.w3.org/TR/epub-33/#sec-package-doc-urls) explicitly resolves relative URLs against the package document itself.
+
+| `refines` | Resolved path |
+|---|---|
+| `./content.opf` | `OEBPS/content.opf` |
+| `OEBPS/content.opf` | `OEBPS/OEBPS/content.opf` |
+
+The absence of a validator error doesn't establish that the latter resolves correctly.
+
+Compilation, XML parsing, and URL resolution checks passed. epubveri was unavailable locally.
+
+> do we have to use `<meta refines="./content.opf"`? or can we use the more compact `<meta refines="content.opf"`? what is the default meaning of the `refines` attribute? does it mean "filenames relative to the directory of this file" by default....?
+
+Yes, `refines="content.opf"` is sufficient. The leading `./` is redundant.
+
+[EPUB 3.3 §5.3.6](https://www.w3.org/TR/epub-33/#attrdef-refines) defines `refines` as a relative URL identifying the resource or element being described. [§5.2](https://www.w3.org/TR/epub-33/#sec-package-doc-urls) defines the package document itself as the base URL.
+
+For `OEBPS/content.opf`:
+
+| `refines` | Resolved target |
+|---|---|
+| `content.opf` | `OEBPS/content.opf` |
+| `./content.opf` | `OEBPS/content.opf` |
+| `nav.xhtml` | `OEBPS/nav.xhtml` |
+| `../index.xhtml` | `index.xhtml` |
+| `#bookid` | Element with `id="bookid"` in the current file |
+| *omitted* | The EPUB publication as a whole |
+
+So yes, filenames are relative to the directory containing the current package document by default.
+
+I would use the compact form:
+
+```xml
+<meta refines="content.opf" property="schema:url">https://example.org/book/OEBPS/content.opf</meta>
+```
+
+> ok, so lets use the compact form `<meta refines="content.opf"`
+
+<details><summary>2 previous messages</summary>
+
+> I’ll remove the leading `./` and check that the compact reference resolves to the same file.
+>
+> <details><summary>Ran a command</summary>
+>
+> - Ran `sed -i 's|refines="\./content\.opf" property="schema:url"|refines="content.opf" property="schema:url"|' bin/hocr-to-epub-fxl
+> grep -n 'refines="content.opf" property="schema:url"' bin/hocr-to-epub-fxl && python3 -m py_compile bin/hocr-to-epub-fxl && python3 -c 'from urllib.parse import urljoin; base="https://example.org/OEBPS/content.opf"; assert urljoin(base,"content.opf")==urljoin(base,"./content.opf")==base'`
+>
+> </details>
+</details>
+
+Updated `bin/hocr-to-epub-fxl:1924` to use `refines="content.opf"`. Compilation and URL resolution checks passed.

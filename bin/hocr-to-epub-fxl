@@ -1910,13 +1910,11 @@ def process_files_hocr2epubfxl(args):
 
         # set metadata
         metadata_xml = ""
-        package_attrs = ""
         if args.canonical_url_base:
-            package_attrs += ' id="package-document"\n'
-            package_attrs += ' prefix="iana: https://www.iana.org/assignments/relation/"\n'
             opf_url = urllib.parse.urljoin(args.canonical_url_base, "OEBPS/content.opf")
             opf_url = urllib.parse.quote(opf_url, safe=":/?&=+%;,@!$'()*[]")
-            metadata_xml += f'<link rel="iana:canonical" refines="#package-document" href="{escape_attr(opf_url)}"/>\n'
+            # refines resolves relative to the package document (EPUB 3.3 §5.2).
+            metadata_xml += f'<meta refines="content.opf" property="schema:url">{escape(opf_url)}</meta>\n'
         for url in args.source_url:
             metadata_xml += f'<dc:source>{escape(url)}</dc:source>\n'
         metadata_xml += f'<meta property="rendition:layout">pre-paginated</meta>\n'
@@ -2035,7 +2033,6 @@ def process_files_hocr2epubfxl(args):
             " xmlns='http://www.idpf.org/2007/opf'\n"
             # <dc:identifier id="bookid">
             " unique-identifier='bookid'\n"
-            f"{package_attrs}"
             ">\n"
             "  <metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>\n"
             f"{metadata_xml}"
