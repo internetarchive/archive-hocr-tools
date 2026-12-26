@@ -1099,7 +1099,8 @@ def get_text_data_xhtml(
     if epub_page_image_path:
         # TODO why no background image
         # fix: darkreader: Access to fetch at 'file:///x.avif' from origin 'null' has been blocked by CORS policy
-        html_buf.write(f'<img class="page" alt="" src="{epub_page_image_path}" style="width: {page_w}px; height: {page_h}px"/>\n')
+        # pointer-events: none # make it easier to select text, exclude the page image from text selection
+        html_buf.write(f'<img class="page" alt="" src="{epub_page_image_path}" style="width: {page_w}px; height: {page_h}px; pointer-events: none"/>\n')
 
     if page is None: page = []
 
