@@ -137,6 +137,19 @@ if GENERATOR_NAME == "hocr-to-epub-fxl":
 
 hocrfile_extensions = ("hocr", "html", "xhtml")
 
+# linearized EPUB directories
+# sorted by download priority
+# based on https://github.com/milahu/linearized-epub-spec
+DEFAULT_STARTUP_DIRECTORY = "s"
+DEFAULT_PLAIN_TEXT_DIRECTORY = "t"
+DEFAULT_RICH_PAGES_DIRECTORY = "u"
+DEFAULT_FULL_PAGES_DIRECTORY = "w"
+# TODO? rename to DEFAULT_FULL_TEXT_DIRECTORY
+# "full" = contains all data
+# "text" = all pages are joined into one file
+DEFAULT_AGGREGATE_DIRECTORY = "x"
+DEFAULT_SOURCE_DIRECTORY = "z"
+
 # no. binary page mode is too lossy.
 # characters can look aliased/jagged
 # After downsampling from 600 dpi to 150 dpi and converting the image to bitonal,
@@ -529,7 +542,12 @@ def process_page(hocrfile, args):
             bbox = (x1, y1, x2, y2)
             return cleanup_bbox(bbox)
 
-    epub_page_image_path = f"images/{page_base}.{image_format}"
+    # NOTE range coalescing of XHTML and image files
+    # page XHTML files and page images are stored together in the same directory
+    # example: 001.avif  001.xhtml  002.avif  002.xhtml
+    # so all resources of a page can be fetched in one read operation
+    # epub_page_image_path = f"{page_base}.{image_format}"
+    epub_page_image_path = f"../{args.full_pages_dir}/{page_base}.{image_format}"
     if page_image_path is None:
         epub_page_image_path = None
         img_path = None
@@ -556,8 +574,9 @@ def process_page(hocrfile, args):
         raise
     del page
 
-    svg_path = f"OEBPS/{page_base}.{args.text_format}"
-    img_path = f"OEBPS/images/{page_base}.{image_format}"
+    # NOTE range coalescing of XHTML and image files
+    svg_path = f"{args.full_pages_dir}/{page_base}.{args.text_format}"
+    img_path = f"{args.full_pages_dir}/{page_base}.{image_format}"
 
     # --- return file paths & data ---
     return (svg_path, svg_data, img_path, img_data)
@@ -665,7 +684,7 @@ def get_text_data_svg(
 
     if args.canonical_url_base:
         # set metadata: canonical URL
-        text_path = f"OEBPS/{page_base}.{args.text_format}"
+        text_path = f"{args.full_pages_dir}/{page_base}.{args.text_format}"
         canonical_url = urllib.parse.urljoin(args.canonical_url_base, text_path)
         canonical_url = urllib.parse.quote(canonical_url, safe=":/?&+")
         svg_buf.write(f'<cc:Work rdf:about="{canonical_url}">\n')
@@ -837,7 +856,7 @@ def get_text_data_xhtml(
 
     if args.canonical_url_base:
         # set metadata: canonical URL
-        text_path = f"OEBPS/{page_base}.{args.text_format}"
+        text_path = f"{args.full_pages_dir}/{page_base}.{args.text_format}"
         canonical_url = urllib.parse.urljoin(args.canonical_url_base, text_path)
         canonical_url = urllib.parse.quote(canonical_url, safe=":/?&+")
         html_buf.write(f'<!-- canonical URL of this file -->\n')
@@ -1633,10 +1652,10 @@ def xhtml_source_metadata(args):
 def generate_xhtml_metadata(
         args,
         # path to the generated XHTML file
-        # example: "OEBPS/allpages.xhtml"
+        # example: f"{args.aggregate_dir}/allpages.xhtml"
         xhtml_path=None,
         # path to the document cover image
-        # example: "OEBPS/images/103.avif"
+        # example: f"{args.startup_dir}/cover.avif"
         cover_image_path=None,
     ):
     lines = []
@@ -1850,7 +1869,7 @@ def process_files_hocr2epubfxl(args):
             "<container version='1.0'\n"
             " xmlns='urn:oasis:names:tc:opendocument:xmlns:container'>\n"
             "  <rootfiles>\n"
-            "    <rootfile full-path='OEBPS/content.opf'\n"
+            f"    <rootfile full-path='{args.content_opf_path}'\n"
             "              media-type='application/oebps-package+xml'/>\n"
             "  </rootfiles>\n"
             "</container>\n",
@@ -1878,11 +1897,11 @@ def process_files_hocr2epubfxl(args):
         for i, base in enumerate(page_basenames):
             page_filename_list.append(f"{base}.{args.text_format}")
             # properties='scripted': the item file contains <script>
-            manifest_items.append(f"<item id='page{i+1}' href='{base}.{args.text_format}' media-type='{text_media_type}' properties='scripted'/>")
+            manifest_items.append(f"<item id='page{i+1}' href='../{args.full_pages_dir}/{base}.{args.text_format}' media-type='{text_media_type}' properties='scripted'/>")
             page_num = get_page_num(base)
             spine_items.append(page_itemref(f"page{i+1}", page_num))
             image_format = get_image_format(page_num, args)
-            manifest_items.append(f"<item id='img{i+1}' href='images/{base}.{image_format}' media-type='image/{image_format}'/>")
+            manifest_items.append(f"<item id='img{i+1}' href='../{args.full_pages_dir}/{base}.{image_format}' media-type='image/{image_format}'/>")
         if args.append_pages:
             # append pages to manifest
             page_num = len(page_filename_list)
@@ -1913,10 +1932,10 @@ def process_files_hocr2epubfxl(args):
         # set metadata
         metadata_xml = ""
         if args.canonical_url_base:
-            opf_url = urllib.parse.urljoin(args.canonical_url_base, "OEBPS/content.opf")
+            opf_url = urllib.parse.urljoin(args.canonical_url_base, args.content_opf_path)
             opf_url = urllib.parse.quote(opf_url, safe=":/?&=+%;,@!$'()*[]")
             # refines resolves relative to the package document (EPUB 3.3 §5.2).
-            metadata_xml += f'<meta refines="content.opf" property="schema:url">{escape(opf_url)}</meta>\n'
+            metadata_xml += f'<meta refines="{args.content_opf_name}" property="schema:url">{escape(opf_url)}</meta>\n'
         for url in args.source_url:
             metadata_xml += f'<dc:source>{escape(url)}</dc:source>\n'
         metadata_xml += f'<meta property="rendition:layout">pre-paginated</meta>\n'
@@ -1992,7 +2011,8 @@ def process_files_hocr2epubfxl(args):
                 cover_item_id = f"img{cover_base_idx+1}"
                 # print(f"using existing cover image {cover_item_id}")
                 cover_basename = f"{cover_base}.{image_format}"
-                cover_image_path = f"OEBPS/images/{cover_basename}"
+                # TODO use a compressed cover image at "{args.startup_dir}/cover.{cover_extension}"
+                cover_image_path = f"{args.full_pages_dir}/{cover_basename}"
             else:
                 # add cover image
                 # NOTE we dont scale the cover image
@@ -2003,11 +2023,13 @@ def process_files_hocr2epubfxl(args):
                 if cover_format == "jpg":
                     cover_format = "jpeg"
                 # TODO avoid file path collisions
-                img_path = f"OEBPS/images/{cover_basename}"
+                img_path = f"{args.startup_dir}/{cover_basename}"
                 cover_image_path = img_path
                 with open(args.doc_cover_image, "rb") as f:
                     zf.writestr(img_path, f.read(), compress_type=zipfile.ZIP_STORED)
-                manifest_items.append(f"<item id='{cover_item_id}' href='images/{cover_basename}' media-type='image/{cover_format}'/>")
+                # NOTE both "nav.xhtml" and "cover.avif" are stored in args.startup_dir
+                # so the relative cover path is cover_basename
+                manifest_items.append(f"<item id='{cover_item_id}' href='{cover_basename}' media-type='image/{cover_format}'/>")
                 # print(f"adding cover image {cover_item_id}")
             metadata_xml += f'<meta name="cover" content="{cover_item_id}"/>\n'
         # extra metadata
@@ -2040,7 +2062,7 @@ def process_files_hocr2epubfxl(args):
             f"{metadata_xml}"
             "  </metadata>\n"
             "  <manifest>\n"
-            '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav scripted"/>\n'
+            f'    <item id="nav" href="../{args.nav_xhtml_path}" media-type="application/xhtml+xml" properties="nav scripted"/>\n'
             f"    {'\n    '.join(manifest_items)}\n"
             "  </manifest>\n"
             "  <spine>\n"
@@ -2048,7 +2070,7 @@ def process_files_hocr2epubfxl(args):
             "  </spine>\n"
             "</package>\n"
         )
-        zf.writestr("OEBPS/content.opf", content_opf)
+        zf.writestr(args.content_opf_path, content_opf)
 
         # TODO this assumes 600dpi input images
         font_size_px = 16 * 4.6 * args.scale
@@ -2061,7 +2083,7 @@ def process_files_hocr2epubfxl(args):
         html_buf.write('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n')
         html_buf.write('<head>\n')
         if args.canonical_url_base:
-            nav_url = urllib.parse.urljoin(args.canonical_url_base, "OEBPS/nav.xhtml")
+            nav_url = urllib.parse.urljoin(args.canonical_url_base, f"{args.startup_dir}/nav.xhtml")
             nav_url = urllib.parse.quote(nav_url, safe=":/?&=+%;,@!$'()*[]")
             html_buf.write(f'  <link rel="canonical" href="{escape_attr(nav_url)}"/>\n')
         html_buf.write(xhtml_source_metadata(args))
@@ -2115,13 +2137,13 @@ def process_files_hocr2epubfxl(args):
             # html_buf.write('    <h2>Pages</h2>\n')
             html_buf.write('    <ol>\n')
             for i, base in enumerate(page_basenames):
-                html_buf.write(f'      <li><a href="{base}.{args.text_format}">{i+1}</a></li>\n')
+                html_buf.write(f'      <li><a href="../{args.full_pages_dir}/{base}.{args.text_format}">{i+1}</a></li>\n')
             html_buf.write('    </ol>\n')
             html_buf.write('  </nav>\n')
         html_buf.write('</main>\n')
         html_buf.write('</body>\n')
         html_buf.write('</html>\n')
-        zf.writestr("OEBPS/nav.xhtml", html_buf.getvalue())
+        zf.writestr(f"{args.startup_dir}/nav.xhtml", html_buf.getvalue())
 
         # --- process pages in parallel and stream directly to ZIP ---
         def process_page_result(page_result):
@@ -2183,8 +2205,8 @@ def process_files_hocr2epubfxl(args):
             elif len(parts) == 2:
                 src_path = parts[0]
                 dst_path = parts[1]
-            # all pages go to the OEBPS directory
-            dst_path = f"OEBPS/{dst_path}"
+            # all pages go to the args.full_pages_dir directory
+            dst_path = f"{args.full_pages_dir}/{dst_path}"
             appended_page_path_list.append(dst_path)
             with open(src_path, "rb") as f:
                 page_bytes = f.read()
@@ -2218,7 +2240,12 @@ def process_files_hocr2epubfxl(args):
             del file_bytes
 
         # join all pages
-        html_path = "OEBPS/allpages.xhtml"
+        # TODO expose (parts of) html_path as CLI argument
+        # example: --allpages-name "allpages"
+        # example: --allpages-path "$aggregate_dir/allpages.xhtml"
+        # example: --allpages-path "$aggregate_dir/$allpages_name.xhtml"
+        # TODO rename to allpages_path
+        html_path = f"{args.aggregate_dir}/allpages.xhtml"
         html_buf = io.BytesIO()
         # EPUB3 supports XHTML5
         # https://validator.w3.org/nu/#textarea
@@ -2321,7 +2348,7 @@ def process_files_hocr2epubfxl(args):
         for svg_idx, svg_path in enumerate(svg_path_list):
             html_buf.write(b"<!-- " + os.path.basename(svg_path).encode("utf8") + b"-->\n")
             svg_data = svg_data_list[svg_idx]
-            # svg_data = svg_data.replace(b'xlink:href="images/', b'xlink:href="OEBPS/images/')
+            # svg_data = svg_data.replace(b'xlink:href="', b'xlink:href="' + args.full_pages_dir.encode("utf8") + b'/')
             # no. chromium ignores extra xml processing instructions in the html body
             # if svg_data.startswith(xml_header):
             #     svg_data = svg_data[len(xml_header):]
@@ -2332,7 +2359,8 @@ def process_files_hocr2epubfxl(args):
             html_buf.write(svg_data)
         # append pages to joined html file
         for page_idx, page_path in enumerate(appended_page_path_list):
-            html_buf.write(b"<!-- " + page_path.lstrip("OEBPS/").encode("utf8") + b"-->\n")
+            # html_buf.write(b"<!-- " + page_path.lstrip(f"{args.full_pages_dir}/").encode("utf8") + b"-->\n")
+            html_buf.write(b"<!-- " + page_path.encode("utf8") + b"-->\n")
             page_data = appended_page_data_list[page_idx]
             html_buf.write(page_data)
         html_buf.write(b"</body>\n")
@@ -2341,13 +2369,16 @@ def process_files_hocr2epubfxl(args):
         zf.writestr(html_path, html_data, compress_type=zipfile.ZIP_DEFLATED)
 
         # join all text
-        text_html_path = "OEBPS/fulltext.xhtml"
+        # TODO rename to fulltext_path
+        text_html_path = f"{args.plain_text_dir}/fulltext.xhtml"
         text_html_data = bytes(html_data) # copy
         if args.canonical_url_base:
             # set metadata: canonical URL
-            allpages_canonical_url = args.canonical_url_base + "allpages.xhtml"
+            # html_path = f"{args.aggregate_dir}/allpages.xhtml"
+            allpages_canonical_url = args.canonical_url_base +html_path
             allpages_canonical_url = urllib.parse.quote(allpages_canonical_url, safe=":/?&+")
-            fulltext_canonical_url = args.canonical_url_base + "fulltext.xhtml"
+            # text_html_path = f"{args.plain_text_dir}/fulltext.xhtml"
+            fulltext_canonical_url = args.canonical_url_base + text_html_path
             fulltext_canonical_url = urllib.parse.quote(fulltext_canonical_url, safe=":/?&+")
             a = b'<link rel="canonical" href="' + allpages_canonical_url.encode("utf8") + b'"/>'
             b = b'<link rel="canonical" href="' + fulltext_canonical_url.encode("utf8") + b'"/>'
@@ -2485,6 +2516,24 @@ def process_files_hocr2epubfxl(args):
             a = b'  <a href="OEBPS/nav.xhtml" target="page1">Contents</a>\n'
             b = b''
             reader_html_data = reader_html_data.replace(a, b)
+        else:
+            # fix TOC path
+            a = b'  <a href="OEBPS/nav.xhtml" target="page1">Contents</a>\n'
+            b = (
+                b'  <a href="' + args.startup_dir.encode("utf8")
+                + b'/nav.xhtml" target="page1">Contents</a>\n'
+            )
+            reader_html_data = reader_html_data.replace(a, b, 1)
+
+        # fix allpages path
+        a = b'<a href="OEBPS/allpages.xhtml"'
+        b = b'<a href="' + args.aggregate_dir.encode("utf8") + b'/allpages.xhtml"'
+        reader_html_data = reader_html_data.replace(a, b, 1)
+
+        # fix fulltext path
+        a = b'<a href="OEBPS/fulltext.xhtml"'
+        b = b'<a href="' + args.plain_text_dir.encode("utf8") + b'/fulltext.xhtml"'
+        reader_html_data = reader_html_data.replace(a, b, 1)
 
         zf.writestr("index.xhtml", reader_html_data, compress_type=zipfile.ZIP_DEFLATED)
 
@@ -2498,7 +2547,7 @@ def nav_xhtml_write_toc_list(html_buf, args, page_basenames):
     if args.doc_contents_file is None:
         html_buf.write('    <ol>\n')
         for i, base in enumerate(page_basenames):
-            html_buf.write(f'      <li><a href="{base}.{args.text_format}">Page {i+1}</a></li>\n')
+            html_buf.write(f'      <li><a href="../{args.full_pages_dir}/{base}.{args.text_format}">Page {i+1}</a></li>\n')
         html_buf.write('    </ol>\n')
         return
     contents_file_ext = os.path.splitext(args.doc_contents_file)[1].lower()
@@ -2531,7 +2580,7 @@ def nav_xhtml_write_toc_list_md(html_buf, args, page_basenames):
 
     page_href_of_page_num = [None]
     for base in page_basenames:
-        page_href_of_page_num.append(f"{base}.{args.text_format}")
+        page_href_of_page_num.append(f"../{args.full_pages_dir}/{base}.{args.text_format}")
 
     page_num = 0
     page_href = None
@@ -2792,11 +2841,69 @@ if __name__ == '__main__':
     )
 
     parser.add_argument(
+        '--startup-dir',
+        dest="startup_dir", # args.startup_dir
+        metavar='NAME',
+        help=(
+            'store startup files like "cover.avif" in this directory.'
+            f' default: "{DEFAULT_STARTUP_DIRECTORY}".'
+            # ' note: for streamable EPUB files, this name must sort TODO.'
+        ),
+        type=str,
+        default=DEFAULT_STARTUP_DIRECTORY,
+    )
+
+    parser.add_argument(
+        '--plain-text-dir',
+        dest="plain_text_dir", # args.plain_text_dir
+        metavar='NAME',
+        help=(
+            # NOTE "text-only" means: no images
+            'store plain-text representations of the full document in this directory.'
+            f' default: "{DEFAULT_PLAIN_TEXT_DIRECTORY}".'
+            # ' note: for streamable EPUB files, this name must sort TODO.'
+        ),
+        type=str,
+        default=DEFAULT_PLAIN_TEXT_DIRECTORY,
+    )
+
+    # TODO DEFAULT_RICH_PAGES_DIRECTORY = "u"
+
+    parser.add_argument(
+        '--full-pages-dir',
+        dest="full_pages_dir", # args.full_pages_dir
+        metavar='NAME',
+        help=(
+            'store full page files in this directory.'
+            ' each page is an XHTML file with the full page image and transparent text.'
+            f' default: "{DEFAULT_FULL_PAGES_DIRECTORY}".'
+            # ' note: for streamable EPUB files, this name must sort TODO.'
+        ),
+        type=str,
+        default=DEFAULT_FULL_PAGES_DIRECTORY,
+    )
+
+    parser.add_argument(
+        '--aggregate-dir',
+        dest="aggregate_dir", # args.aggregate_dir
+        metavar='NAME',
+        help=(
+            'store aggregate files in this directory.'
+            f' default: "{DEFAULT_AGGREGATE_DIRECTORY}".'
+            # ' note: for streamable EPUB files, this name must sort TODO.'
+        ),
+        type=str,
+        default=DEFAULT_AGGREGATE_DIRECTORY,
+    )
+
+    # TODO DEFAULT_SOURCE_DIRECTORY = "z"
+
+    parser.add_argument(
         '--append-page',
         dest="append_pages", # args.append_pages
         action='append',
         metavar='PATH[:DST_PATH]',
-        help='append page file in HTML or SVG format. the optional DST_PATH is relative to the OEBPS directory',
+        help='append page file in HTML or SVG format. the optional DST_PATH is relative to full_pages_dir',
         type=str,
         default=[],
     )
@@ -3291,5 +3398,10 @@ if __name__ == '__main__':
         pass
     else:
         raise ValueError("document identifier is required. hint: set doc-isbn or doc-identifier")
+
+    args.content_opf_name = "content.opf"
+    args.content_opf_path = f"{args.startup_dir}/{args.content_opf_name}"
+
+    args.nav_xhtml_path = f"{args.startup_dir}/nav.xhtml"
 
     process_files_hocr2epubfxl(args)
