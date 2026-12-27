@@ -701,10 +701,10 @@ def get_text_data_svg(
     svg_buf.write('svg { background: #e2e2e2; }\n') # 90% white
     # invert colors in dark mode
     svg_buf.write('@media (prefers-color-scheme: dark) {\n')
-    svg_buf.write(' svg { background: #1b1b1b; }\n') # 10% white
+    svg_buf.write('svg { background: #1b1b1b; }\n') # 10% white
     # TODO why not `hue-rotate(180deg)`
-    # svg_buf.write(' image { filter: invert(); }\n')
-    svg_buf.write(' image { filter: invert() hue-rotate(180deg); }\n')
+    # svg_buf.write('image { filter: invert(); }\n')
+    svg_buf.write('image { filter: invert() hue-rotate(180deg); }\n')
     svg_buf.write('}\n')
     svg_buf.write('</style>\n')
     if epub_page_image_path:
@@ -735,14 +735,16 @@ def get_text_data_svg(
                 text_y = y1 + (h / 2)
                 text = escape(word["text"])
                 svg_buf.write(
-                    f'  <tspan x="{x1}" y="{text_y}" font-size="{h}px" '
+                    f'<tspan x="{x1}" y="{text_y}" font-size="{h}px" '
                     f'textLength="{w}" lengthAdjust="spacingAndGlyphs">{text}</tspan>\n'
                 )
             if args.text_svg_split_lines:
                 svg_buf.write('</text>\n')
         if not args.text_svg_split_lines:
             svg_buf.write('</text>\n')
-    svg_buf.write(READER_KEYS)
+    # minify reader_keys: remove indents
+    reader_keys = re.sub(r"(^|\n) +", r"\1", READER_KEYS, )
+    svg_buf.write(reader_keys)
     svg_buf.write('</svg>\n')
     svg_data = svg_buf.getvalue().encode("utf-8")
     del svg_buf
@@ -753,12 +755,12 @@ def get_text_data_svg(
 # Cover the paragraph, line boxes, words and any nested formatting.
 OCR_LAYER_CSS = """
 div.page div.p, div.page div.p * {
- color: transparent !important;
- background-color: transparent !important;
+color: transparent !important;
+background-color: transparent !important;
 }
 /* Limit oversized Chromium selection highlights to OCR word boxes. */
 div.page div.p > span:not(:has(> br)) {
- clip-path: inset(0);
+clip-path: inset(0);
 }
 """
 
@@ -769,26 +771,26 @@ def ocr_layer_css(relative):
     html_buf.write(OCR_LAYER_CSS)
     html_buf.write('div.p {\n')
     if relative:
-        html_buf.write(' position: absolute;\n')
-        html_buf.write(' white-space: nowrap;\n')
+        html_buf.write('position: absolute;\n')
+        html_buf.write('white-space: nowrap;\n')
     html_buf.write('}\n')
 
     # div = line
     # span = word
     html_buf.write('div.p > div, span {\n')
-    html_buf.write(' display: inline;\n')
-    # html_buf.write(' display: inline-block;\n') # for transform:scaleX(...)
+    html_buf.write('display: inline;\n')
+    # html_buf.write('display: inline-block;\n') # for transform:scaleX(...)
     if relative:
-        html_buf.write(' position: relative;\n')
+        html_buf.write('position: relative;\n')
     else:
-        html_buf.write(' position: absolute;\n')
-    # html_buf.write(' font-family: sans-serif;\n')
-    # html_buf.write(' font-family: monospace;\n') # simplify scale_w calculation
-    html_buf.write(' white-space: nowrap;\n')
-    html_buf.write(' line-height: 1;\n')
-    html_buf.write(' transform-origin: left center;\n')
+        html_buf.write('position: absolute;\n')
+    # html_buf.write('font-family: sans-serif;\n')
+    # html_buf.write('font-family: monospace;\n') # simplify scale_w calculation
+    html_buf.write('white-space: nowrap;\n')
+    html_buf.write('line-height: 1;\n')
+    html_buf.write('transform-origin: left center;\n')
     if relative:
-        html_buf.write(' vertical-align: top;\n')
+        html_buf.write('vertical-align: top;\n')
     html_buf.write('}\n')
 
     return html_buf.getvalue()
@@ -868,76 +870,76 @@ def get_text_data_xhtml(
     html_buf.write('<style type="text/css">\n')
 
     html_buf.write('* {\n')
-    html_buf.write(' margin: 0;\n')
-    html_buf.write(' padding: 0;\n')
-    html_buf.write(' font-size: 100%;\n') # h1, h2, ...
-    html_buf.write(' line-height: 100%;\n')
+    html_buf.write('margin: 0;\n')
+    html_buf.write('padding: 0;\n')
+    html_buf.write('font-size: 100%;\n') # h1, h2, ...
+    html_buf.write('line-height: 100%;\n')
     html_buf.write('}\n')
     if args.text_html_relative_word_positions_dynamic_font_width:
         html_buf.write('html {\n')
-        html_buf.write(' --c: 1px;\n') # character width scaling factor
+        html_buf.write('--c: 1px;\n') # character width scaling factor
         html_buf.write('}\n')
     html_buf.write('html, body {\n')
-    # html_buf.write(' width: 100%;\n')
-    # html_buf.write(' overflow-x: hidden;\n')
-    # html_buf.write(' height: 100%;\n')
+    # html_buf.write('width: 100%;\n')
+    # html_buf.write('overflow-x: hidden;\n')
+    # html_buf.write('height: 100%;\n')
     html_buf.write('}\n')
     html_buf.write('body {\n')
     # background behind the page image
-    html_buf.write(' background: gray;\n')
+    html_buf.write('background: gray;\n')
     html_buf.write('}\n')
     html_buf.write('@media print {\n')
-    html_buf.write(' body {\n')
-    html_buf.write('  background: none;\n')
-    html_buf.write(' }\n')
+    html_buf.write('body {\n')
+    html_buf.write('background: none;\n')
+    html_buf.write('}\n')
     html_buf.write('}\n')
 
     html_buf.write('body {\n')
-    # html_buf.write(' outline: solid 10px red;\n') # debug # ok
-    html_buf.write(' width: 100%;\n') # fit iframe width
-    # html_buf.write(' overflow: hidden;\n') # no scrollbars
+    # html_buf.write('outline: solid 10px red;\n') # debug # ok
+    html_buf.write('width: 100%;\n') # fit iframe width
+    # html_buf.write('overflow: hidden;\n') # no scrollbars
     html_buf.write('}\n')
 
     # div.page = page
     html_buf.write(f'div.page {{\n')
     # FIXME scale to fit width (at 100% browser zoom level)
-    # html_buf.write(' outline: solid 10px green;\n') # debug
-    html_buf.write(' position: relative;\n')
+    # html_buf.write('outline: solid 10px green;\n') # debug
+    html_buf.write('position: relative;\n')
     # makeRelativeSpans transforms absolute to relative word positions
     # so with both relative and absolute word positions
     # p elements can overflow the div.page element
     # and create extra margin on the right side of the page element
-    html_buf.write(' overflow: hidden;\n')
+    html_buf.write('overflow: hidden;\n')
     # no. darkreader: Access to fetch at 'file:///x.avif' from origin 'null' has been blocked by CORS policy
     # if epub_page_image_path:
     #     html_buf.write(f' background: url("{epub_page_image_path}") no-repeat;\n')
     #     html_buf.write(f' background-size: {page_w}px {page_h}px;\n')
-    #     # html_buf.write(' background-size: 100% 100%;\n')
-    html_buf.write(' transform-origin: top left;\n')
+    #     # html_buf.write('background-size: 100% 100%;\n')
+    html_buf.write('transform-origin: top left;\n')
     # not working. we cannot use 100vw here. this would require javascript
     # html_buf.write(f' transform: scale(calc(100% / {page_w} * 100vw));\n') # scale to fit width
     # html_buf.write(f' transform: scale(calc(100vw / {page_w}));\n') # scale to fit width
     # html_buf.write(f' transform: scale(calc(100% / {page_h} * 100vh));\n') # scale to fit height
     # html_buf.write(f' transform: scale(0.89);\n') # scale to fit width
-    html_buf.write(' margin: auto;\n') # center the page horizontally
+    html_buf.write('margin: auto;\n') # center the page horizontally
     html_buf.write('}\n')
     # html_buf.write('div.page:hover {\n')
-    # html_buf.write(' outline: solid 1px black;\n')
+    # html_buf.write('outline: solid 1px black;\n')
     # html_buf.write('}\n')
 
     if 1:
         html_buf.write('div.page > img.page {\n')
-        html_buf.write(' position: absolute;\n')
-        html_buf.write(' left: 0;\n')
-        html_buf.write(' top: 0;\n')
-        html_buf.write(' margin: 0;\n')
+        html_buf.write('position: absolute;\n')
+        html_buf.write('left: 0;\n')
+        html_buf.write('top: 0;\n')
+        html_buf.write('margin: 0;\n')
         # exclude page images from clipboard
-        html_buf.write(' user-select: none;\n')
+        html_buf.write('user-select: none;\n')
         html_buf.write('}\n')
 
     # # invert image colors in dark mode
     # html_buf.write('@media (prefers-color-scheme: dark) {\n')
-    # html_buf.write(' div.page > img.page { filter: invert(); }\n')
+    # html_buf.write('div.page > img.page { filter: invert(); }\n')
     # html_buf.write('}\n')
 
     html_buf.write(ocr_layer_css(args.text_html_relative_word_positions))
@@ -945,13 +947,13 @@ def get_text_data_xhtml(
     # invert image colors in dark mode
     html_buf.write('@media (prefers-color-scheme: dark) {\n')
     # TODO why not `hue-rotate(180deg)`
-    # html_buf.write(' div.page { filter: invert(); }\n')
-    html_buf.write(' div.page { filter: invert() hue-rotate(180deg); }\n')
+    # html_buf.write('div.page { filter: invert(); }\n')
+    html_buf.write('div.page { filter: invert() hue-rotate(180deg); }\n')
     html_buf.write('}\n')
 
     # enable darkmode via darkreader
     html_buf.write(':root[data-darkreader-scheme="dark"] div.page {\n')
-    html_buf.write(' filter: invert() hue-rotate(180deg);\n')
+    html_buf.write('filter: invert() hue-rotate(180deg);\n')
     html_buf.write('}\n')
 
     # monospace fonts have an average character aspect ratio of 6:10
@@ -976,32 +978,32 @@ def get_text_data_xhtml(
         # so w_char is not constant across browsers and platforms
         w_char, h_char = 1233, 2048 # TODO what font
         html_buf.write("div.p, div.p > div, span {\n")
-        html_buf.write(" font-family: monospace;\n") # simplify scale_w calculation
+        html_buf.write("font-family: monospace;\n") # simplify scale_w calculation
         # force truly fixed advance widths
-        html_buf.write(" font-variant-ligatures: none;\n")
-        html_buf.write(" font-feature-settings: 'liga' 0;\n")
-        html_buf.write(" font-kerning: none;\n")
+        html_buf.write("font-variant-ligatures: none;\n")
+        html_buf.write("font-feature-settings: 'liga' 0;\n")
+        html_buf.write("font-kerning: none;\n")
         html_buf.write("}\n")
     else:
         # use custom font
         # FIXME add font file to epub output
         html_buf.write("@font-face {\n")
-        html_buf.write(f" font-family: '{font_family}';\n")
+        html_buf.write(f"font-family: '{font_family}';\n")
         if font_family == "Cousine":
             w_char, h_char = 1200, 2048
             # w_char, h_char = 1821, 2048 # chrome # FIXME why is this different from firefox
             # https://fonts.google.com/specimen/Cousine
             # https://en.bestfonts.pro/font/cousine
-            html_buf.write(" src: url(./Cousine-Regular.woff2) format('woff2');\n")
+            html_buf.write("src: url(./Cousine-Regular.woff2) format('woff2');\n")
         elif font_family == "Hack":
             w_char, h_char = 1204.105224609375, 2048
             # https://github.com/source-foundry/Hack/releases/download/v3.003/Hack-v3.003-webfonts.zip
-            html_buf.write(" src: url(./hack-regular.woff2) format('woff2');\n")
+            html_buf.write("src: url(./hack-regular.woff2) format('woff2');\n")
         else:
             raise ValueError(f"unknown font_family {font_family!r}")
-        html_buf.write(" font-style: normal;\n")
-        html_buf.write(" font-weight: 400;\n")
-        # html_buf.write(" unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;\n")
+        html_buf.write("font-style: normal;\n")
+        html_buf.write("font-weight: 400;\n")
+        # html_buf.write("unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;\n")
         html_buf.write("}\n")
         html_buf.write("*, body, div.p, div.p > div, span {\n")
         html_buf.write(f" font-family: '{font_family}';\n") # simplify scale_w calculation
@@ -1022,28 +1024,28 @@ def get_text_data_xhtml(
         html_buf.write('<script type="application/javascript">\n')
         html_buf.write('// <![CDATA[\n')
         html_buf.write("if (1) {\n")
-        html_buf.write("    const canvas = document.createElement('canvas');\n")
-        html_buf.write("    const measure = canvas.getContext('2d');\n")
-        html_buf.write(f"    measure.font = '2048px {font_family}';\n")
-        html_buf.write("    const charWidth = measure.measureText('M').width;\n")
+        html_buf.write("const canvas = document.createElement('canvas');\n")
+        html_buf.write("const measure = canvas.getContext('2d');\n")
+        html_buf.write(f"measure.font = '2048px {font_family}';\n")
+        html_buf.write("const charWidth = measure.measureText('M').width;\n")
         if 0:
             # check constant char width
             import string
             letters_list = list(string.ascii_letters + string.digits + ",.-+#*~'\"!?`´^°§$%&/()[]{}= ")
-            html_buf.write(f"    const allChars = {letters_list};\n")
-            html_buf.write("    for (let char of allChars) {\n")
-            html_buf.write("        const thisCharWidth = measure.measureText(char).width;\n")
-            html_buf.write("        if (thisCharWidth != charWidth) {\n")
-            html_buf.write("            console.log(`non-monospace char width: ${char} -> ${thisCharWidth}`);\n")
-            html_buf.write("        }\n")
-            html_buf.write("    }\n")
-        html_buf.write("    canvas.remove();\n")
-        html_buf.write(f"    const charWidthFactor = {w_char} / charWidth;\n")
-        html_buf.write("    console.log(`character aspect ratio: ${charWidth}:2048 -> charWidthFactor: ${charWidthFactor}`);\n")
-        html_buf.write(f"    if (charWidth != {w_char}) {{\n")
-        html_buf.write("        // <html style='--c: 123px'>\n")
-        html_buf.write("        document.documentElement.style.setProperty('--c', `${charWidthFactor}px`);\n")
-        html_buf.write("    }\n")
+            html_buf.write(f"const allChars = {letters_list};\n")
+            html_buf.write("for (let char of allChars) {\n")
+            html_buf.write("const thisCharWidth = measure.measureText(char).width;\n")
+            html_buf.write("if (thisCharWidth != charWidth) {\n")
+            html_buf.write("console.log(`non-monospace char width: ${char} -> ${thisCharWidth}`);\n")
+            html_buf.write("}\n")
+            html_buf.write("}\n")
+        html_buf.write("canvas.remove();\n")
+        html_buf.write(f"const charWidthFactor = {w_char} / charWidth;\n")
+        html_buf.write("console.log(`character aspect ratio: ${charWidth}:2048 -> charWidthFactor: ${charWidthFactor}`);\n")
+        html_buf.write(f"if (charWidth != {w_char}) {{\n")
+        html_buf.write("// <html style='--c: 123px'>\n")
+        html_buf.write("document.documentElement.style.setProperty('--c', `${charWidthFactor}px`);\n")
+        html_buf.write("}\n")
         html_buf.write("}\n")
         html_buf.write('// ]]>\n')
         html_buf.write("</script>\n")
@@ -1055,12 +1057,12 @@ def get_text_data_xhtml(
         html_buf.write("if (!globalThis._userAgentDetectionIsDone) {\n")
         html_buf.write("globalThis._userAgentDetectionIsDone = true;\n")
         html_buf.write("(() => {\n")
-        html_buf.write("  const ua = navigator.userAgent;\n")
+        html_buf.write("const ua = navigator.userAgent;\n")
         # TODO better check?
-        html_buf.write("  if (ua.includes('Firefox')) { console.log('user agent is Firefox'); globalThis._userAgentIsFirefox = true; return; }\n")
-        html_buf.write("  if (ua.includes('Edg')) { console.log('user agent is Edge'); globalThis._userAgentIsEdge = true; return; }\n")
-        html_buf.write("  if (ua.includes('Chrome')) { console.log('user agent is Chrome'); globalThis._userAgentIsChrome = true; return; }\n")
-        html_buf.write("  if (ua.includes('Safari')) { console.log('user agent is Safari'); globalThis._userAgentIsSafari = true; return; }\n")
+        html_buf.write("if (ua.includes('Firefox')) { console.log('user agent is Firefox'); globalThis._userAgentIsFirefox = true; return; }\n")
+        html_buf.write("if (ua.includes('Edg')) { console.log('user agent is Edge'); globalThis._userAgentIsEdge = true; return; }\n")
+        html_buf.write("if (ua.includes('Chrome')) { console.log('user agent is Chrome'); globalThis._userAgentIsChrome = true; return; }\n")
+        html_buf.write("if (ua.includes('Safari')) { console.log('user agent is Safari'); globalThis._userAgentIsSafari = true; return; }\n")
         html_buf.write("})();\n")
         html_buf.write("}\n")
         # dynamically modify the html document
@@ -1069,15 +1071,15 @@ def get_text_data_xhtml(
         html_buf.write("document.addEventListener('DOMContentLoaded', () => {\n")
         # undo: add space between words in clipboard text
         # TODO do this for more browsers?
-        html_buf.write("  if (globalThis._userAgentIsFirefox) {\n")
+        html_buf.write("if (globalThis._userAgentIsFirefox) {\n")
         # NOTE &#160; in XHTML = &nbsp; in HTML
-        html_buf.write("    console.log('removing &#160; after words to fix clipboard text');\n")
-        html_buf.write("    for (const span of document.querySelectorAll('span')) {\n")
+        html_buf.write("console.log('removing &#160; after words to fix clipboard text');\n")
+        html_buf.write("for (const span of document.querySelectorAll('span')) {\n")
         # some spans end with "<br/>"
-        html_buf.write("      if (span.innerHTML.slice(-1) != '\\xa0') continue;\n")
-        html_buf.write("      span.innerHTML = span.innerHTML.slice(0, -1);\n")
-        html_buf.write("    }\n")
-        html_buf.write("  }\n")
+        html_buf.write("if (span.innerHTML.slice(-1) != '\\xa0') continue;\n")
+        html_buf.write("span.innerHTML = span.innerHTML.slice(0, -1);\n")
+        html_buf.write("}\n")
+        html_buf.write("}\n")
         html_buf.write("});\n")
         html_buf.write("}\n")
         html_buf.write('// ]]>\n')
@@ -1101,7 +1103,10 @@ def get_text_data_xhtml(
         html_buf.write('// ]]>\n')
         html_buf.write("</script>\n")
 
-    html_buf.write(READER_KEYS)
+    # minify reader_keys: remove indents
+    reader_keys = re.sub(r"(^|\n) +", r"\1", READER_KEYS, )
+    html_buf.write(reader_keys)
+
     html_buf.write('</head>\n')
     html_buf.write('<body>\n')
     page_class_list = ["page"]
@@ -1868,10 +1873,10 @@ def process_files_hocr2epubfxl(args):
             "<?xml version='1.0'?>\n"
             "<container version='1.0'\n"
             " xmlns='urn:oasis:names:tc:opendocument:xmlns:container'>\n"
-            "  <rootfiles>\n"
-            f"    <rootfile full-path='{args.content_opf_path}'\n"
-            "              media-type='application/oebps-package+xml'/>\n"
-            "  </rootfiles>\n"
+            "<rootfiles>\n"
+            f"<rootfile full-path='{args.content_opf_path}'\n"
+            "media-type='application/oebps-package+xml'/>\n"
+            "</rootfiles>\n"
             "</container>\n",
         )
 
@@ -2053,21 +2058,20 @@ def process_files_hocr2epubfxl(args):
         content_opf = (
             "<?xml version='1.0' encoding='utf-8'?>\n"
             # EPUB3
-            "<package version='3.0'\n"
-            " xmlns='http://www.idpf.org/2007/opf'\n"
+            "<package version='3.0' xmlns='http://www.idpf.org/2007/opf'\n"
             # <dc:identifier id="bookid">
             " unique-identifier='bookid'\n"
             ">\n"
-            "  <metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>\n"
+            "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'>\n"
             f"{metadata_xml}"
-            "  </metadata>\n"
-            "  <manifest>\n"
-            f'    <item id="nav" href="../{args.nav_xhtml_path}" media-type="application/xhtml+xml" properties="nav scripted"/>\n'
-            f"    {'\n    '.join(manifest_items)}\n"
-            "  </manifest>\n"
-            "  <spine>\n"
-            f"    {'\n    '.join(spine_items)}\n"
-            "  </spine>\n"
+            "</metadata>\n"
+            "<manifest>\n"
+            f'<item id="nav" href="../{args.nav_xhtml_path}" media-type="application/xhtml+xml" properties="nav scripted"/>\n'
+            f"{'\n'.join(manifest_items)}\n"
+            "</manifest>\n"
+            "<spine>\n"
+            f"{'\n'.join(spine_items)}\n"
+            "</spine>\n"
             "</package>\n"
         )
         zf.writestr(args.content_opf_path, content_opf)
@@ -2085,61 +2089,65 @@ def process_files_hocr2epubfxl(args):
         if args.canonical_url_base:
             nav_url = urllib.parse.urljoin(args.canonical_url_base, f"{args.startup_dir}/nav.xhtml")
             nav_url = urllib.parse.quote(nav_url, safe=":/?&=+%;,@!$'()*[]")
-            html_buf.write(f'  <link rel="canonical" href="{escape_attr(nav_url)}"/>\n')
+            html_buf.write(f'<link rel="canonical" href="{escape_attr(nav_url)}"/>\n')
         html_buf.write(xhtml_source_metadata(args))
         html_buf.write(viewport_meta())
-        html_buf.write('  <title>Table of Contents</title>\n')
-        html_buf.write('  <style>\n')
-        html_buf.write('    body {\n')
-        html_buf.write('      background: grey;\n')
-        html_buf.write('    }\n')
-        html_buf.write('    main {\n')
-        html_buf.write('      background: white;\n')
-        html_buf.write(f'      font-size: {font_size_px}px;\n')
-        html_buf.write(f'      width: {main_width_px}px;\n')
-        html_buf.write(f'      padding: {main_padding_px}px;\n')
-        html_buf.write('      margin: auto;\n') # center
-        html_buf.write('    }\n')
-        html_buf.write('    a {\n')
-        html_buf.write('      text-decoration: none;\n')
-        html_buf.write('      color: black;\n')
-        html_buf.write('    }\n')
-        html_buf.write('    span.pagenum {\n')
-        html_buf.write('      margin-left: 1em;\n')
-        html_buf.write('    }\n')
-        html_buf.write('  </style>\n')
-        html_buf.write('  <script>\n')
-        html_buf.write('    // <![CDATA[\n')
-        html_buf.write('    // observe navigation in iframe\n')
-        html_buf.write('    document.addEventListener("click", function(event) {\n')
-        html_buf.write('      const link = event.target.closest("a");\n')
-        html_buf.write('      if (!link) return;\n')
-        html_buf.write('      if (!link.href) return;\n')
-        html_buf.write('      // Send message to parent frame before navigation\n')
-        html_buf.write('      window.parent.postMessage({\n')
-        html_buf.write('        type: "iframe-link-click",\n')
-        html_buf.write('        href: link.href\n')
-        html_buf.write('      }, "*");\n')
-        html_buf.write('    });\n')
-        html_buf.write('    // ]]>\n')
-        html_buf.write('  </script>\n')
-        html_buf.write(READER_KEYS)
+        html_buf.write('<title>Table of Contents</title>\n')
+        html_buf.write('<style>\n')
+        html_buf.write('body {\n')
+        html_buf.write('background: grey;\n')
+        html_buf.write('}\n')
+        html_buf.write('main {\n')
+        html_buf.write('background: white;\n')
+        html_buf.write(f'font-size: {font_size_px}px;\n')
+        html_buf.write(f'width: {main_width_px}px;\n')
+        html_buf.write(f'padding: {main_padding_px}px;\n')
+        html_buf.write('margin: auto;\n') # center
+        html_buf.write('}\n')
+        html_buf.write('a {\n')
+        html_buf.write('text-decoration: none;\n')
+        html_buf.write('color: black;\n')
+        html_buf.write('}\n')
+        html_buf.write('span.pagenum {\n')
+        html_buf.write('margin-left: 1em;\n')
+        html_buf.write('}\n')
+        html_buf.write('</style>\n')
+        html_buf.write('<script>\n')
+        html_buf.write('// <![CDATA[\n')
+        html_buf.write('// observe navigation in iframe\n')
+        html_buf.write('document.addEventListener("click", function(event) {\n')
+        html_buf.write('const link = event.target.closest("a");\n')
+        html_buf.write('if (!link) return;\n')
+        html_buf.write('if (!link.href) return;\n')
+        html_buf.write('// Send message to parent frame before navigation\n')
+        html_buf.write('window.parent.postMessage({\n')
+        html_buf.write('type: "iframe-link-click",\n')
+        html_buf.write('href: link.href\n')
+        html_buf.write('}, "*");\n')
+        html_buf.write('});\n')
+        html_buf.write('// ]]>\n')
+        html_buf.write('</script>\n')
+
+        # minify reader_keys: remove indents
+        reader_keys = re.sub(r"(^|\n) +", r"\1", READER_KEYS, )
+        html_buf.write(reader_keys)
+
         html_buf.write('</head>\n')
         html_buf.write('<body>\n')
         html_buf.write('<main>\n')
-        html_buf.write('  <nav epub:type="toc" id="toc">\n')
-        # html_buf.write('    <h1>Contents</h1>\n')
+        html_buf.write('<nav epub:type="toc" id="toc">\n')
+        # html_buf.write('<h1>Contents</h1>\n')
         nav_xhtml_write_toc_list(html_buf, args, page_basenames)
-        html_buf.write('  </nav>\n')
+        html_buf.write('</nav>\n')
         # dont create pages list if we have a table of contents
         if args.doc_contents_file is None:
-            html_buf.write('  <nav epub:type="page-list" id="page-list">\n')
-            # html_buf.write('    <h2>Pages</h2>\n')
-            html_buf.write('    <ol>\n')
+            html_buf.write('<nav epub:type="page-list" id="page-list">\n')
+            # html_buf.write('<h2>Pages</h2>\n')
+            html_buf.write('<ol>\n')
             for i, base in enumerate(page_basenames):
-                html_buf.write(f'      <li><a href="../{args.full_pages_dir}/{base}.{args.text_format}">{i+1}</a></li>\n')
-            html_buf.write('    </ol>\n')
-            html_buf.write('  </nav>\n')
+                html_buf.write(f'<li><a href="../{args.full_pages_dir}/{base}.{args.text_format}">{i+1}</a></li>\n')
+            html_buf.write('</ol>\n')
+            html_buf.write('</nav>\n')
         html_buf.write('</main>\n')
         html_buf.write('</body>\n')
         html_buf.write('</html>\n')
@@ -2263,77 +2271,77 @@ def process_files_hocr2epubfxl(args):
         # TODO refactor html style
         html_buf.write(b'<style>\n')
         html_buf.write(b'* {\n')
-        html_buf.write(b' margin: 0;\n')
-        html_buf.write(b' padding: 0;\n')
-        html_buf.write(b' font-size: 100%;\n')
-        html_buf.write(b' line-height: 100%;\n')
+        html_buf.write(b'margin: 0;\n')
+        html_buf.write(b'padding: 0;\n')
+        html_buf.write(b'font-size: 100%;\n')
+        html_buf.write(b'line-height: 100%;\n')
         html_buf.write(b'}\n')
         html_buf.write(b'body {\n')
-        html_buf.write(b' background: gray;\n')
-        html_buf.write(b' width: 100%;\n')
+        html_buf.write(b'background: gray;\n')
+        html_buf.write(b'width: 100%;\n')
         html_buf.write(b'}\n')
         html_buf.write(b'div.page {\n')
-        html_buf.write(b' position: relative;\n')
-        html_buf.write(b' overflow: hidden;\n')
-        html_buf.write(b' transform-origin: top left;\n')
-        html_buf.write(b' margin: auto;\n')
+        html_buf.write(b'position: relative;\n')
+        html_buf.write(b'overflow: hidden;\n')
+        html_buf.write(b'transform-origin: top left;\n')
+        html_buf.write(b'margin: auto;\n')
         html_buf.write(b'}\n')
         html_buf.write(b'div.page > img.page {\n')
-        html_buf.write(b' position: absolute;\n')
-        html_buf.write(b' left: 0;\n')
-        html_buf.write(b' top: 0;\n')
-        html_buf.write(b' margin: 0;\n')
-        html_buf.write(b' user-select: none;\n')
+        html_buf.write(b'position: absolute;\n')
+        html_buf.write(b'left: 0;\n')
+        html_buf.write(b'top: 0;\n')
+        html_buf.write(b'margin: 0;\n')
+        html_buf.write(b'user-select: none;\n')
         html_buf.write(b'}\n')
         html_buf.write(ocr_layer_css(args.text_html_relative_word_positions).encode("ascii"))
         html_buf.write(b'@media (prefers-color-scheme: dark) {\n')
         # TODO why not `hue-rotate(180deg)`
-        # html_buf.write(b' div.page { filter: invert(); }\n')
-        html_buf.write(b' div.page { filter: invert() hue-rotate(180deg); }\n')
+        # html_buf.write(b'div.page { filter: invert(); }\n')
+        html_buf.write(b'div.page { filter: invert() hue-rotate(180deg); }\n')
         html_buf.write(b'}\n')
 
         # enable darkmode via darkreader
         html_buf.write(b':root[data-darkreader-scheme="dark"] div.page {\n')
-        html_buf.write(b' filter: invert() hue-rotate(180deg);\n')
+        html_buf.write(b'filter: invert() hue-rotate(180deg);\n')
         html_buf.write(b'}\n')
 
         html_buf.write(b'div.p, div.p > div, span {\n')
-        html_buf.write(b' font-family: monospace;\n')
-        html_buf.write(b' font-variant-ligatures: none;\n')
-        html_buf.write(b' font-feature-settings: "liga" 0;\n')
-        html_buf.write(b' font-kerning: none;\n')
+        html_buf.write(b'font-family: monospace;\n')
+        html_buf.write(b'font-variant-ligatures: none;\n')
+        html_buf.write(b'font-feature-settings: "liga" 0;\n')
+        html_buf.write(b'font-kerning: none;\n')
         html_buf.write(b'}\n')
         html_buf.write(b'div.page {\n')
-        # html_buf.write(b' border-bottom: solid 1px gray;\n')
+        # html_buf.write(b'border-bottom: solid 1px gray;\n')
         # https://stackoverflow.com/a/18841365/10440128
-        html_buf.write(b' box-shadow: 0 -1px 0 gray;\n') # outline-bottom
+        html_buf.write(b'box-shadow: 0 -1px 0 gray;\n') # outline-bottom
         html_buf.write(b'}\n')
         html_buf.write(b'@page {\n')
-        # html_buf.write(b' size: A4 portrait;\n')
-        html_buf.write(b' margin: 0;\n')
+        # html_buf.write(b'size: A4 portrait;\n')
+        html_buf.write(b'margin: 0;\n')
         html_buf.write(b'}\n')
         html_buf.write(b'@media print {\n')
-        html_buf.write(b' body {\n')
-        html_buf.write(b'  background: none;\n')
-        html_buf.write(b' }\n')
+        html_buf.write(b'body {\n')
+        html_buf.write(b'background: none;\n')
+        html_buf.write(b'}\n')
         html_buf.write(b" div.page {\n")
-        html_buf.write(b'  box-shadow: none;\n')
-        html_buf.write(b'  max-width: 100vw;\n')
-        html_buf.write(b'  max-height: 100vh;\n')
-        # html_buf.write(b'  width: auto;\n')
-        # html_buf.write(b'  height: auto;\n')
-        # html_buf.write(b'  margin: 0 auto;\n')
-        html_buf.write(b'  page-break-before: always;\n')
-        html_buf.write(b'  break-before: page;\n')
-        # html_buf.write(b'  box-sizing: border-box;\n')
+        html_buf.write(b'box-shadow: none;\n')
+        html_buf.write(b'max-width: 100vw;\n')
+        html_buf.write(b'max-height: 100vh;\n')
+        # html_buf.write(b'width: auto;\n')
+        # html_buf.write(b'height: auto;\n')
+        # html_buf.write(b'margin: 0 auto;\n')
+        html_buf.write(b'page-break-before: always;\n')
+        html_buf.write(b'break-before: page;\n')
+        # html_buf.write(b'box-sizing: border-box;\n')
         html_buf.write(b" }\n")
         html_buf.write(b" div.page > img.page {\n")
-        html_buf.write(b'  max-width: 100vw;\n')
-        html_buf.write(b'  max-height: 100vh;\n')
+        html_buf.write(b'max-width: 100vw;\n')
+        html_buf.write(b'max-height: 100vh;\n')
         html_buf.write(b" }\n")
         html_buf.write(b" div.page:first-child {\n")
-        html_buf.write(b'  page-break-before: auto;\n')
-        html_buf.write(b'  break-before: auto;\n')
+        html_buf.write(b'page-break-before: auto;\n')
+        html_buf.write(b'break-before: auto;\n')
         html_buf.write(b'\n')
         html_buf.write(b" }\n")
         html_buf.write(b"}\n")
@@ -2413,39 +2421,39 @@ def process_files_hocr2epubfxl(args):
         fulltext_style = (
             b'<style>\n'
             b' @media print {\n'
-            b'  body {\n'
-            b'   font-size: ' + args.fulltext_print_font_size.encode("utf8") + b';\n'
-            b'  }\n'
-            b'  @page {\n'
-            b'   size: ' + args.fulltext_print_page_size.encode("utf8") + b';\n'
-            b'   margin: ' + args.fulltext_print_page_margin.encode("utf8") + b';\n'
-            b'  }\n'
-            b'  @page :left {\n'
-            b'   margin: ' + args.fulltext_print_left_page_margin.encode("utf8") + b';\n'
-            b'  }\n'
-            b'  @page :right {\n'
-            b'   margin: ' + args.fulltext_print_right_page_margin.encode("utf8") + b';\n'
-            b'  }\n'
-            b'  body.preserve-page-start div.page {\n'
-            b'   page-break-before: page;\n'
-            b'   break-before: page;\n'
-            b'  }\n'
-            b'  body.preserve-page-parity div.page.odd {\n'
-            b'   page-break-before: right;\n'
-            b'   break-before: right;\n'
-            b'  }\n'
-            b'  body.preserve-page-parity div.page.even {\n'
-            b'   page-break-before: left;\n'
-            b'   break-before: left;\n'
-            b'  }\n'
-            b'  div.page {\n'
-            b'   /* preserve page breaks at empty pages */\n'
-            b'   min-height: 1px;\n'
-            b'  }\n'
-            b'  /* avoid page overflows from "end of page" linebreaks */\n'
-            b'  span.eop {\n'
-            b'   display: none;\n'
-            b'  }\n'
+            b'body {\n'
+            b'font-size: ' + args.fulltext_print_font_size.encode("utf8") + b';\n'
+            b'}\n'
+            b'@page {\n'
+            b'size: ' + args.fulltext_print_page_size.encode("utf8") + b';\n'
+            b'margin: ' + args.fulltext_print_page_margin.encode("utf8") + b';\n'
+            b'}\n'
+            b'@page :left {\n'
+            b'margin: ' + args.fulltext_print_left_page_margin.encode("utf8") + b';\n'
+            b'}\n'
+            b'@page :right {\n'
+            b'margin: ' + args.fulltext_print_right_page_margin.encode("utf8") + b';\n'
+            b'}\n'
+            b'body.preserve-page-start div.page {\n'
+            b'page-break-before: page;\n'
+            b'break-before: page;\n'
+            b'}\n'
+            b'body.preserve-page-parity div.page.odd {\n'
+            b'page-break-before: right;\n'
+            b'break-before: right;\n'
+            b'}\n'
+            b'body.preserve-page-parity div.page.even {\n'
+            b'page-break-before: left;\n'
+            b'break-before: left;\n'
+            b'}\n'
+            b'div.page {\n'
+            b'/* preserve page breaks at empty pages */\n'
+            b'min-height: 1px;\n'
+            b'}\n'
+            b'/* avoid page overflows from "end of page" linebreaks */\n'
+            b'span.eop {\n'
+            b'display: none;\n'
+            b'}\n'
             b' }\n'
             b'</style>\n'
         )
@@ -2513,14 +2521,14 @@ def process_files_hocr2epubfxl(args):
 
         if args.doc_contents_file is None:
             # remove TOC from menu
-            a = b'  <a href="OEBPS/nav.xhtml" target="page1">Contents</a>\n'
+            a = b'<a href="OEBPS/nav.xhtml" target="page1">Contents</a>\n'
             b = b''
             reader_html_data = reader_html_data.replace(a, b)
         else:
             # fix TOC path
-            a = b'  <a href="OEBPS/nav.xhtml" target="page1">Contents</a>\n'
+            a = b'<a href="OEBPS/nav.xhtml" target="page1">Contents</a>\n'
             b = (
-                b'  <a href="' + args.startup_dir.encode("utf8")
+                b'<a href="' + args.startup_dir.encode("utf8")
                 + b'/nav.xhtml" target="page1">Contents</a>\n'
             )
             reader_html_data = reader_html_data.replace(a, b, 1)
@@ -2545,10 +2553,10 @@ def process_files_hocr2epubfxl(args):
 
 def nav_xhtml_write_toc_list(html_buf, args, page_basenames):
     if args.doc_contents_file is None:
-        html_buf.write('    <ol>\n')
+        html_buf.write('<ol>\n')
         for i, base in enumerate(page_basenames):
-            html_buf.write(f'      <li><a href="../{args.full_pages_dir}/{base}.{args.text_format}">Page {i+1}</a></li>\n')
-        html_buf.write('    </ol>\n')
+            html_buf.write(f'<li><a href="../{args.full_pages_dir}/{base}.{args.text_format}">Page {i+1}</a></li>\n')
+        html_buf.write('</ol>\n')
         return
     contents_file_ext = os.path.splitext(args.doc_contents_file)[1].lower()
     if contents_file_ext == ".md":
@@ -2573,10 +2581,8 @@ def nav_xhtml_write_toc_list_md(html_buf, args, page_basenames):
     previous_level = 0
     first_item = True
 
-    xhtml_depth = 2  # base indent inside <nav>
-
     def write(line):
-        html_buf.write("  " * xhtml_depth + line + "\n")
+        html_buf.write(line + "\n")
 
     page_href_of_page_num = [None]
     for base in page_basenames:
@@ -2630,9 +2636,7 @@ def nav_xhtml_write_toc_list_md(html_buf, args, page_basenames):
 
             write("<ol>")
             level_stack.append(level)
-            xhtml_depth += 1
             write("<li>")
-            xhtml_depth += 1
             write(chapter_link)
             first_item = False
             previous_level = level
@@ -2641,37 +2645,27 @@ def nav_xhtml_write_toc_list_md(html_buf, args, page_basenames):
         if level > previous_level:
             write("<ol>")
             level_stack.append(level)
-            xhtml_depth += 1
             write("<li>")
-            xhtml_depth += 1
             write(chapter_link)
 
         elif level < previous_level:
             while level_stack and level_stack[-1] > level:
-                xhtml_depth -= 1
                 write("</li>")
-                xhtml_depth -= 1
                 write("</ol>")
                 level_stack.pop()
-            xhtml_depth -= 1
             write("</li>")
             write("<li>")
-            xhtml_depth += 1
             write(chapter_link)
 
         else:
-            xhtml_depth -= 1
             write("</li>")
             write("<li>")
-            xhtml_depth += 1
             write(chapter_link)
 
         previous_level = level
 
     while level_stack:
-        xhtml_depth -= 1
         write("</li>")
-        xhtml_depth -= 1
         write("</ol>")
         level_stack.pop()
 
