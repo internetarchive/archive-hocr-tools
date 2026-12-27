@@ -2049,9 +2049,7 @@ def process_files_hocr2epubfxl(args):
             metadata_xml += f'<meta name="{key}" content="{val.replace("\"", "&quot;")}"/>\n'
 
         metadata_xml += (
-            # TODO add version to dc:creator
-            # TODO? rename dc:creator to dc:generator
-            "<dc:creator>hocr-to-epub-fxl</dc:creator>\n"
+            f'<meta name="generator" content="{GENERATOR_NAME}"/>\n'
             # "<meta name='cover' content='img1'/>\n"
         )
 
