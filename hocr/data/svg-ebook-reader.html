@@ -119,6 +119,7 @@
   <span id="totalPages"></span>
   <button id="toggleMode">Spread</button>
   <a href="OEBPS/allpages.xhtml">All Pages</a>
+  <a href="OEBPS/allpages.xhtml?l&amp;h">Print View</a>
   <a href="OEBPS/fulltext.xhtml">Full Text</a>
 </div>
 
@@ -128,6 +129,7 @@
   <iframe id="page1" name="page1" enable-annotation=""></iframe>
 </div>
 
+<script type="application/json" id="page-lightness">{"pages":[]}</script>
 <script>
   // <![CDATA[
 
@@ -144,7 +146,49 @@
 
   totalPagesSpan.textContent = `/ ${totalPages}`;
 
-  let twoPageMode = false; // single-page default
+  /* READER_QUERY_JS */
+  let twoPageMode = params.has('s');
+
+  function syncReaderUrl() {
+    replaceQuery(stateQuery(currentPage, theme, twoPageMode), true);
+  }
+
+  function pageUrl(index) {
+    const file = svgFiles[index];
+    return file ? file + stateQuery(null, theme || systemTheme(), twoPageMode) : 'about:blank';
+  }
+
+  // Keep the fitted document and its scroll position when only the image changes.
+  function sendTheme(frame) {
+    frame.contentWindow.postMessage({type: 'reader-theme', theme: theme || systemTheme()}, '*');
+  }
+
+  function updateImages() {
+    syncReaderUrl();
+    viewer.querySelectorAll('iframe').forEach(sendTheme);
+  }
+
+  // Subframe navigations also contribute to the browser's joint session history.
+  function navigateFrame(frame, url) {
+    const target = new URL(url, location.href);
+    frame.dataset.path = target.pathname;
+    frame.style.visibility = 'hidden';
+    frame.onload = () => {
+      // The theme may have changed while this page was loading.
+      sendTheme(frame);
+      setTimeout(() => { frame.style.visibility = 'visible'; }, 100);
+    };
+    frame.contentWindow.location.replace(target.href);
+  }
+
+  document.querySelector('a[target="page1"]')?.addEventListener('click', event => {
+    event.preventDefault();
+    navigateFrame(getIframe('page1'), event.currentTarget.href);
+  });
+
+  scheme.addEventListener('change', () => {
+    if (!theme) updateImages();
+  });
 
   function createIframe(id) {
     const iframe = document.createElement('iframe');
@@ -169,15 +213,6 @@
     if (twoPageMode && !page2) page2 = createIframe('page2');
     if (!twoPageMode && page2) page2.remove();
 
-    // reduce white flash on page load in dark mode
-    // wait extra 100ms to avoid white flash from text layer
-    page1.style.visibility = "hidden";
-    page1.onload = () => { setTimeout(() => { page1.style.visibility = "visible"; }, 100); };
-    if (twoPageMode) {
-      page2.style.visibility = "hidden";
-      page2.onload = () => { setTimeout(() => { page2.style.visibility = "visible"; }, 100); };
-    }
-
     if (twoPageMode) {
       // Compute spread: left = even page
       const leftIndex = spreadStart() - 1;
@@ -186,29 +221,27 @@
       sizeSpread();
       for (const [frame, index] of [[page1, leftIndex], [page2, rightIndex]]) {
         frame.style.height = '';
-        frame.src = svgFiles[index] ? svgFiles[index] + '?spread' : 'about:blank';
+        navigateFrame(frame, pageUrl(index));
       }
 
     } else {
       page1.style.height = "";
-      page1.src = svgFiles[currentPage - 1] || '';
+      navigateFrame(page1, pageUrl(currentPage - 1));
     }
 
+    syncReaderUrl();
     pageNumberInput.value = currentPage;
     viewer.scrollTo({top: 0, left: 0, behavior: 'instant'});
   }
 
-  function goToPage(page, fromHash = false) {
+  function goToPage(page) {
+    if (!Number.isInteger(page)) page = currentPage;
     // if (page < 1) page = 1; // limit
     // if (page > totalPages) page = totalPages; // limit
     if (page < 1) page = totalPages; // overflow
     if (page > totalPages) page = 1; // overflow
     currentPage = page;
     loadPages();
-    // update hash if user navigated via buttons/input/etc.
-    if (!fromHash) {
-      history.replaceState(null, '', `#${currentPage}`);
-    }
   }
 
   // Page zero is the blank left side of the cover spread.
@@ -257,12 +290,15 @@
   function turnPage(key) {
     if (key === 'arrowleft' || key === 's') prevPage();
     else if (key === 'arrowright' || key === 'f') nextPage();
-    else return false;
+    else if (key === 'l') {
+      cycleTheme();
+      updateImages();
+    } else return false;
     return true;
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.shiftKey && e.key !== "L")) return;
     if (e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
     const key = e.key.toLowerCase();
     if (['arrowup', 'arrowdown', 'e', 'd'].includes(key)) {
@@ -296,31 +332,13 @@
     }
   }, 1000);
 
-  function getPageFromHash() {
-    const match = location.hash.match(/^#(\d+)/);
-    return match ? parseInt(match[1], 10) : null;
-  }
-
-  // Initial load: get page number from URL fragment ID
-  const initialPage = getPageFromHash();
-  if (initialPage && initialPage >= 1 && initialPage <= totalPages) {
+  // Accept old numeric bookmarks, then write the page first in the query.
+  const pageFlag = [...params.keys()].find(flag => /^[0-9]+$/.test(flag));
+  const initialPage = Number(pageFlag || location.hash.slice(1));
+  if (Number.isInteger(initialPage) && initialPage >= 1 && initialPage <= totalPages) {
     currentPage = initialPage;
   }
-
-  // Initial load
   updateMode();
-
-  // Make sure the hash is correct (e.g. if user loaded without one)
-  history.replaceState(null, '', `#${currentPage}`);
-
-  // --- URL fragment synchronization ---
-  // When URL hash changes, navigate to that page
-  window.addEventListener('hashchange', () => {
-    const pageFromHash = getPageFromHash();
-    if (pageFromHash && pageFromHash !== currentPage) {
-      goToPage(pageFromHash, true);
-    }
-  });
 
   // Only accept navigation from the current page frames.
   window.addEventListener("message", (event) => {
@@ -328,7 +346,7 @@
       frame => frame.contentWindow === event.source
     );
     if (!frame || !event.data) return;
-    if (twoPageMode && event.data.type === "spread-height" && event.data.href === frame.src) {
+    if (twoPageMode && event.data.type === "spread-height" && event.data.path === frame.dataset.path) {
       frame.style.height = `${event.data.height}px`;
     }
     if (event.data.type === "iframe-page-key" && typeof event.data.key === "string") {
@@ -338,12 +356,9 @@
       } else turnPage(key);
     }
     if (event.data.type === "iframe-link-click") {
-      const match = /\/OEBPS\/(\d+).xhtml$/.exec(event.data.href);
-      if (match) {
-        const pageNum = Number(match[1]);
-        // load page again to update menu
-        goToPage(pageNum);
-      }
+      const path = new URL(event.data.href).pathname;
+      const index = svgFiles.findIndex(file => new URL(file, location.href).pathname === path);
+      if (index >= 0) goToPage(index + 1);
       else {
         console.error("error: iframe navigated to unrecognized URL:", event.data.href);
       }

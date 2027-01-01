@@ -19,12 +19,6 @@
 
 # TODO reader menu is too small in firefox
 
-# TODO store the lightness value of each page
-# so we can dynamically enforce lightmode / darkmode for all pages
-# see also https://github.com/milahu/hocr-files-template-repo
-# 070-deskew.lightness.txt
-# 067-force-lightmode.py
-
 # TODO fit width by default
 # with mobile browsers, we cannot zoom out of the page iframe
 # FIXME mobile browsers have no "zoom out" = minimum zoom level is 100%
@@ -78,7 +72,7 @@ from hocr.text import hocr_word_data_bbox
 
 import PIL.features
 from PIL import Image
-from PIL import ImageFilter
+from PIL import ImageFilter, ImageStat
 from tqdm import tqdm
 import psutil
 import numpy as np
@@ -265,6 +259,12 @@ default_max_workers = psutil.cpu_count(logical=False) or 1
 max_max_workers = psutil.cpu_count() or 1 # number of CPU threads
 
 
+def unindent(src):
+    if type(src) == bytes:
+        return re.sub(rb"(^|\n) +", rb"\1", src)
+    return re.sub(r"(^|\n) +", r"\1", src)
+
+
 # --- Helper: level adjustment (contrast stretch) -----------------------------
 def apply_color_levels(img: np.ndarray|Image.Image, low: float = 0.2, high: float = 0.9) -> np.ndarray:
     """
@@ -298,17 +298,8 @@ def apply_color_levels(img: np.ndarray|Image.Image, low: float = 0.2, high: floa
 
 
 # --- top-level page processor ---
-def process_page(hocrfile, args):
-    """Process a single hOCR page: compress WebP (cached) and build SVG."""
-    # assert PIL.features.check(args.image_format), f"PIL does not support image_format {args.image_format!r}"
-
-    # --- parse HOCR ---
-    page = None
-    page_w, page_h = None, None
-    for page_elem in hocr_page_iterator(hocrfile):
-        page = hocr_page_to_word_data(page_elem)
-        break # FIXME dont assume single-page hocr files
-
+def page_images(hocrfile, args):
+    """Plan the same resources for the OPF manifest and the page worker."""
     # --- find page image ---
     page_image_path = None
     with open(hocrfile, "rb") as f:
@@ -316,26 +307,54 @@ def process_page(hocrfile, args):
             page_image_path = os.path.join(os.path.dirname(hocrfile), m.group(1).decode("utf8"))
     if not page_image_path or not os.path.exists(page_image_path):
         raise ValueError(f"Missing page image for {hocrfile}")
-        pass
 
-    page_base = get_page_base(hocrfile)
+    page_mode = get_page_mode(get_page_num(get_page_base(hocrfile)), args)
+    stem, ext = os.path.splitext(page_image_path)
+    images = {"original": (page_image_path, page_mode)}
+    for theme, marker in (("light", args.light_mode_marker), ("dark", args.dark_mode_marker)):
+        for high in (False, True):
+            suffix = marker + ("." + args.high_contrast_marker if high else "")
+            source = f"{stem}.{suffix}{ext}"
+            if not os.path.isfile(source):
+                continue
+            key = theme + ("-high" if high else "")
+            mode = "grayscale" if high and page_mode == "color" else page_mode
+            images[key] = (source, mode)
+    return images
 
-    page_num = get_page_num(page_base)
 
-    page_mode = get_page_mode(page_num, args)
+IMAGE_SUFFIXES = {
+    "original": "",
+    "light": ".light-mode",
+    "dark": ".dark-mode",
+    "light-high": ".light-mode.high-contrast",
+    "dark-high": ".dark-mode.high-contrast",
+}
 
+
+def image_name(base, key, mode, args):
+    return f"{base}{IMAGE_SUFFIXES[key]}.{get_image_format(mode, args)}"
+
+
+def average_lightness(image):
+    """Mean grayscale percentage before scaling, color adjustment or binarization."""
+    gray = image if image.mode == "L" else image.convert("L")
+    return ImageStat.Stat(gray).mean[0] * 100 / 255
+
+
+def compress_page_image(page_image_path, page_mode, args, *, original):
+    lightness = None
     is_binary_page = (page_mode == "binary")
     is_grayscale_page = (page_mode == "grayscale")
     is_color_page = (page_mode == "color")
 
+    image_format = get_image_format(page_mode, args)
     if is_grayscale_page:
-        image_format = args.grayscale_image_format
         image_save_speed = args.grayscale_image_save_speed
         quality = args.grayscale_image_quality
         depth = 8
         image_mode = "L"
     elif is_color_page:
-        image_format = args.color_image_format
         image_save_speed = args.color_image_save_speed
         quality = args.color_image_quality
         depth = 24
@@ -348,7 +367,6 @@ def process_page(hocrfile, args):
         # https://github.com/Fyrd/caniuse/issues/4281
         # https://github.com/milahu/group4-polyfill
         # image_format = "avif"
-        image_format = args.binary_image_format
         image_save_speed = args.binary_image_save_speed
         quality = args.binary_image_quality
         depth = 1
@@ -356,6 +374,8 @@ def process_page(hocrfile, args):
 
     if image_format == "png":
         quality = 0
+
+    assert page_image_path, f"page_image_path={page_image_path!r}"
 
     # TODO maybe add more parameters to the image path for cache validity
     # the image path should reflect all config values
@@ -379,7 +399,10 @@ def process_page(hocrfile, args):
     if args.ignore_cached_images and os.path.exists(cached_page_image_path):
         os.unlink(cached_page_image_path)
     if os.path.exists(cached_page_image_path) and getmtime(cached_page_image_path) > getmtime(page_image_path):
-        # read cache
+        # Cached pixels may have been binarized or color-adjusted.
+        if original:
+            with Image.open(page_image_path) as source:
+                lightness = average_lightness(source)
         with open(cached_page_image_path, "rb") as f:
             img_data = f.read()
         im = Image.open(cached_page_image_path)
@@ -390,6 +413,8 @@ def process_page(hocrfile, args):
         # write cache
         # compress page image
         im = Image.open(page_image_path)
+        if original:
+            lightness = average_lightness(im)
         # if args.crop_pages:
         #     m = re.match(r"^(\d+)x(\d+)\+(\d+)\+(\d+)$", args.crop_pages)
         #     width, height, left, upper = map(int, m.groups())
@@ -519,6 +544,34 @@ def process_page(hocrfile, args):
         im.close()
         del im
 
+    return img_data, page_w, page_h, lightness
+
+
+def process_page(hocrfile, args, images):
+    """Process a single hOCR page: compress images and build one text layer."""
+
+    # --- parse HOCR ---
+    page = None
+    for page_elem in hocr_page_iterator(hocrfile):
+        page = hocr_page_to_word_data(page_elem)
+        break # FIXME dont assume single-page hocr files
+
+#   <div class='ocr_page' id='page_1' title='image "../070-deskew/001.tiff"; bbox 0 0 3459 4973; ppageno 0; scan_res 600 600'>
+
+    page_base = get_page_base(hocrfile)
+    image_paths = {}
+    compressed = {}
+    for key, (source, mode) in images.items():
+        data, width, height, lightness = compress_page_image(source, mode, args, original=key == "original")
+        if key == "original":
+            page_lightness = lightness
+            page_w, page_h = width, height
+        elif (width, height) != (page_w, page_h):
+            raise ValueError(f"Variant dimensions differ from original: {source}")
+        path = f"{args.full_pages_dir}/{image_name(page_base, key, mode, args)}"
+        compressed[path] = data
+        image_paths[key] = "../" + path
+
     # TODO? cleanup more float values
     def cleanup_bbox(bbox):
         bbox = list(bbox)
@@ -542,17 +595,6 @@ def process_page(hocrfile, args):
             bbox = (x1, y1, x2, y2)
             return cleanup_bbox(bbox)
 
-    # NOTE range coalescing of XHTML and image files
-    # page XHTML files and page images are stored together in the same directory
-    # example: 001.avif  001.xhtml  002.avif  002.xhtml
-    # so all resources of a page can be fetched in one read operation
-    # epub_page_image_path = f"{page_base}.{image_format}"
-    epub_page_image_path = f"../{args.full_pages_dir}/{page_base}.{image_format}"
-    if page_image_path is None:
-        epub_page_image_path = None
-        img_path = None
-        img_data = None
-
     get_text_data_by_text_format = {
         "xhtml": get_text_data_xhtml,
         "svg": get_text_data_svg,
@@ -565,7 +607,8 @@ def process_page(hocrfile, args):
             page_w,
             page_h,
             scale_bbox,
-            epub_page_image_path,
+            image_paths,
+            page_lightness,
             args,
         )
     except Exception as exc:
@@ -576,19 +619,133 @@ def process_page(hocrfile, args):
 
     # NOTE range coalescing of XHTML and image files
     svg_path = f"{args.full_pages_dir}/{page_base}.{args.text_format}"
-    img_path = f"{args.full_pages_dir}/{page_base}.{image_format}"
-
-    # --- return file paths & data ---
-    return (svg_path, svg_data, img_path, img_data)
+    return svg_path, svg_data, compressed, page_lightness
 
 
-def try_process_page(hocrfile, args):
+def try_process_page(hocrfile, args, images):
     "ensure all exceptions are caught and serialized safely back to the main process"
     try:
-        return (True, process_page(hocrfile, args))
+        return (True, process_page(hocrfile, args, images))
     except Exception as e:
         tb = traceback.format_exc()
         return (False, (e, tb))
+
+
+def image_attributes(paths, page_lightness, args, attr):
+    if page_lightness < args.lightness_threshold_lower:
+        theme = "dark"
+    elif page_lightness > args.lightness_threshold_upper:
+        theme = "light"
+    else:
+        theme = "neutral"
+    # Books without alternatives retain a static image in non-scripted readers.
+    fallback = f'{attr}="{escape_attr(paths["original"])}" ' if len(paths) == 1 else ""
+    # Keep URLs inert until the frame knows its mode, even during speculative parsing.
+    return fallback + f'data-lightness="{page_lightness}" data-original-theme="{theme}" data-images="{escape_attr(json.dumps(paths))}"'
+
+
+# Shared by the reader and standalone XHTML/SVG pages. Bare flags avoid
+# URLSearchParams.toString(), which adds an equals sign to empty values.
+READER_QUERY_JS = """
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  const params = new URLSearchParams(location.search);
+  const highContrast = params.has("h") || params.get("contrast") === "high";
+  let theme = ["l", "d", "o"].find(flag => params.has(flag)) || "";
+
+  function systemTheme() {
+    return scheme.matches ? "d" : "l";
+  }
+
+  function cycleTheme() {
+    if (theme === "o") theme = "";
+    else if (theme && theme !== systemTheme()) theme = "o";
+    else theme = scheme.matches ? "l" : "d";
+  }
+
+  function stateQuery(page, mode, spread) {
+    const flags = [page, mode, highContrast && "h", spread && "s"].filter(Boolean);
+    return flags.length ? "?" + flags.join("&") : "";
+  }
+
+  function replaceQuery(query, reader = false) {
+    const url = new URL(location.href);
+    url.search = query;
+    if (reader) {
+      url.hash = "";
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        url.pathname = url.pathname.replace(/index[.]xhtml$/, "");
+      }
+    }
+    if (url.href === location.href) return;
+    try {
+      history.replaceState(null, "", url.href);
+    } catch (error) {
+      // Some browsers restrict history changes for local files.
+      if (url.protocol !== "file:" || error.name !== "SecurityError") throw error;
+      location.replace(url.href);
+    }
+  }
+"""
+
+
+PAGE_IMAGES_JS = """
+<script type="application/javascript" class="pragma-once">
+// <![CDATA[
+(() => {
+""" + READER_QUERY_JS + """
+  function selectImages(printing = false) {
+    const mode = printing ? "light" : {l: "light", d: "dark", o: "original"}[theme || systemTheme()];
+    const high = printing || highContrast;
+    for (const image of document.querySelectorAll("[data-images]")) {
+      const paths = JSON.parse(image.dataset.images);
+      const opposite = mode === "dark" ? "light" : "dark";
+      let path = paths.original;
+      let invert = false;
+      if (mode === "light" || mode === "dark") {
+        if (high && paths[mode + "-high"]) {
+          path = paths[mode + "-high"];
+        } else if (high && paths[opposite + "-high"]) {
+          path = paths[opposite + "-high"];
+          invert = true;
+        } else if (paths[mode]) {
+          path = paths[mode];
+        } else {
+          invert = image.dataset.originalTheme === opposite;
+        }
+      }
+      image.style.filter = invert ? "invert() hue-rotate(180deg)" : "none";
+      const attr = image.localName === "image" ? "href" : "src";
+      if (image.getAttribute(attr) !== path) image.setAttribute(attr, path);
+    }
+  }
+  document.addEventListener("DOMContentLoaded", () => selectImages());
+  if (window.parent === window) {
+    document.addEventListener("keydown", event => {
+      if (event.key.toLowerCase() !== "l" || event.defaultPrevented ||
+          event.altKey || event.ctrlKey || event.metaKey || event.target.isContentEditable ||
+          event.target.closest("input, textarea, select")) return;
+      event.preventDefault();
+      cycleTheme();
+      replaceQuery(stateQuery(null, theme, params.has("s")));
+      selectImages();
+    });
+  } else {
+    window.addEventListener("message", event => {
+      if (event.source !== window.parent || event.data?.type !== "reader-theme") return;
+      const next = event.data.theme;
+      if (next === theme || !["l", "d", "o"].includes(next)) return;
+      theme = next;
+      replaceQuery(stateQuery(null, theme, params.has("s")));
+      selectImages();
+    });
+  }
+  scheme.addEventListener("change", () => selectImages());
+  window.addEventListener("beforeprint", () => selectImages(true));
+  window.addEventListener("afterprint", () => selectImages());
+})();
+// ]]>
+</script>
+"""
 
 
 # Local file URLs can prevent the reader from accessing the iframe document.
@@ -598,7 +755,8 @@ READER_KEYS = """
 if (window.parent !== window && (window.name === "page1" || window.name === "page2")) {
   // Local file frames may have opaque origins. Report the full scaled height
   // so the reader can scroll both pages without accessing their DOMs.
-  if (location.search === "?spread") {
+  const spread = new URLSearchParams(location.search).has("s");
+  if (spread) {
     function fitSpreadPage() {
       const root = document.documentElement;
       const svg = root.localName === "svg";
@@ -617,7 +775,7 @@ if (window.parent !== window && (window.name === "page1" || window.name === "pag
         page.style.transform = `scale(${scale})`;
       }
       window.parent.postMessage({
-        type: "spread-height", href: location.href, height: Math.ceil(height * scale)
+        type: "spread-height", path: location.pathname, height: Math.ceil(height * scale)
       }, "*");
     }
     window.addEventListener("load", fitSpreadPage);
@@ -626,12 +784,12 @@ if (window.parent !== window && (window.name === "page1" || window.name === "pag
   document.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     const vertical = key === "arrowup" || key === "arrowdown";
-    if (!(vertical && location.search === "?spread") &&
-        !["arrowleft", "arrowright", "s", "f", "e", "d"].includes(key)) return;
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!(vertical && spread) &&
+        !["arrowleft", "arrowright", "s", "f", "e", "d", "l"].includes(key)) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && key !== "l")) return;
     if (event.target.isContentEditable || event.target.closest("input, textarea, select")) return;
     event.preventDefault();
-    if (location.search !== "?spread" && (key === "e" || key === "d")) {
+    if (!spread && (key === "e" || key === "d")) {
       window.scrollBy({top: key === "e" ? -50 : 50, behavior: "smooth"});
       return;
     }
@@ -653,7 +811,8 @@ def get_text_data_svg(
         page_w,
         page_h,
         scale_bbox,
-        epub_page_image_path,
+        image_paths,
+        page_lightness,
         args,
     ):
 
@@ -699,19 +858,12 @@ def get_text_data_svg(
     svg_buf.write('<style type="text/css">\n')
     svg_buf.write('text, tspan { dominant-baseline: mathematical; fill: transparent; }\n')
     svg_buf.write('svg { background: #e2e2e2; }\n') # 90% white
-    # invert colors in dark mode
-    svg_buf.write('@media (prefers-color-scheme: dark) {\n')
-    svg_buf.write('svg { background: #1b1b1b; }\n') # 10% white
-    # TODO why not `hue-rotate(180deg)`
-    # svg_buf.write('image { filter: invert(); }\n')
-    svg_buf.write('image { filter: invert() hue-rotate(180deg); }\n')
-    svg_buf.write('}\n')
     svg_buf.write('</style>\n')
-    if epub_page_image_path:
-        svg_buf.write(
-            f'<image x="0" y="0" width="{page_w}" height="{page_h}" '
-            f'preserveAspectRatio="none" xlink:href="{epub_page_image_path}"/>\n'
-        )
+    svg_buf.write(
+        f'<image x="0" y="0" width="{page_w}" height="{page_h}" '
+        f'preserveAspectRatio="none" {image_attributes(image_paths, page_lightness, args, "href")}/>\n'
+    )
+    svg_buf.write(unindent(PAGE_IMAGES_JS))
 
     if page is None: page = []
 
@@ -820,7 +972,8 @@ def get_text_data_xhtml(
         page_w,
         page_h,
         scale_bbox,
-        epub_page_image_path,
+        image_paths,
+        page_lightness,
         args,
     ):
 
@@ -936,24 +1089,7 @@ def get_text_data_xhtml(
         html_buf.write('user-select: none;\n')
         html_buf.write('}\n')
 
-    # # invert image colors in dark mode
-    # html_buf.write('@media (prefers-color-scheme: dark) {\n')
-    # html_buf.write('div.page > img.page { filter: invert(); }\n')
-    # html_buf.write('}\n')
-
     html_buf.write(ocr_layer_css(args.text_html_relative_word_positions))
-
-    # invert image colors in dark mode
-    html_buf.write('@media (prefers-color-scheme: dark) {\n')
-    # TODO why not `hue-rotate(180deg)`
-    # html_buf.write('div.page { filter: invert(); }\n')
-    html_buf.write('div.page { filter: invert() hue-rotate(180deg); }\n')
-    html_buf.write('}\n')
-
-    # enable darkmode via darkreader
-    html_buf.write(':root[data-darkreader-scheme="dark"] div.page {\n')
-    html_buf.write('filter: invert() hue-rotate(180deg);\n')
-    html_buf.write('}\n')
 
     # monospace fonts have an average character aspect ratio of 6:10
     # https://stackoverflow.com/a/19114963/10440128
@@ -1096,7 +1232,7 @@ def get_text_data_xhtml(
         else:
             fitToWidth_js_str = importlib.resources.read_text("hocr", "data/fitToWidth.min.js")
         html_buf.write(fitToWidth_js_str)
-        html_buf.write('if (window.parent === window || location.search !== "?spread") {\n')
+        html_buf.write('if (window.parent === window || !new URLSearchParams(location.search).has("s")) {\n')
         html_buf.write('window.addEventListener("load", fitToWidth);\n')
         html_buf.write('window.addEventListener("resize", fitToWidth);\n}\n')
         html_buf.write('// ]]>\n')
@@ -1118,12 +1254,9 @@ def get_text_data_xhtml(
     # <div class="page even"
     html_buf.write(f'<div class="{page_classes}" id="page-{page_base}" style="width: {page_w}px; height: {page_h}px">\n')
 
-    # img.page
-    if epub_page_image_path:
-        # TODO why no background image
-        # fix: darkreader: Access to fetch at 'file:///x.avif' from origin 'null' has been blocked by CORS policy
-        # pointer-events: none # make it easier to select text, exclude the page image from text selection
-        html_buf.write(f'<img class="page" alt="" src="{epub_page_image_path}" style="width: {page_w}px; height: {page_h}px; pointer-events: none"/>\n')
+    html_buf.write(f'<img class="page" alt="" {image_attributes(image_paths, page_lightness, args, "src")} '
+                   f'style="width: {page_w}px; height: {page_h}px; pointer-events: none"/>\n')
+    html_buf.write(unindent(PAGE_IMAGES_JS))
 
     if page is None: page = []
 
@@ -1598,17 +1731,8 @@ def get_page_mode(page_num, args):
     raise ValueError(f"multiple page modes for page {page}: {modes}")
 
 
-def get_image_format(page_num, args):
-    page_mode = get_page_mode(page_num, args)
-    # is_binary_page = (page_mode == "binary")
-    is_grayscale_page = (page_mode == "grayscale")
-    is_color_page = (page_mode == "color")
-    if is_grayscale_page:
-        return args.grayscale_image_format
-    if is_color_page:
-        return args.color_image_format
-    # binary page
-    return args.binary_image_format
+def get_image_format(page_mode, args):
+    return getattr(args, f"{page_mode}_image_format")
 
 
 def image_format_is_multi_threaded(image_format):
@@ -1897,6 +2021,7 @@ def process_files_hocr2epubfxl(args):
                 properties = f" properties='rendition:orientation-{orientation}'"
             return f"<itemref idref='{item_id}'{properties}/>"
 
+        plans = [page_images(f, args) for f in hocrfiles]
         page_filename_list = []
         for i, base in enumerate(page_basenames):
             page_filename_list.append(f"{base}.{args.text_format}")
@@ -1904,8 +2029,12 @@ def process_files_hocr2epubfxl(args):
             manifest_items.append(f"<item id='page{i+1}' href='../{args.full_pages_dir}/{base}.{args.text_format}' media-type='{text_media_type}' properties='scripted'/>")
             page_num = get_page_num(base)
             spine_items.append(page_itemref(f"page{i+1}", page_num))
-            image_format = get_image_format(page_num, args)
-            manifest_items.append(f"<item id='img{i+1}' href='../{args.full_pages_dir}/{base}.{image_format}' media-type='image/{image_format}'/>")
+            for key, (_, mode) in plans[i].items():
+                item_id = f"img{i+1}" + ("" if key == "original" else "-" + key)
+                name = image_name(base, key, mode, args)
+                fmt = get_image_format(mode, args)
+                mime = {"jpg": "jpeg", "group4.tiff": "tiff"}.get(fmt, fmt)
+                manifest_items.append(f"<item id='{item_id}' href='../{args.full_pages_dir}/{name}' media-type='image/{mime}'/>")
         if args.append_pages:
             # append pages to manifest
             page_num = len(page_filename_list)
@@ -2014,7 +2143,7 @@ def process_files_hocr2epubfxl(args):
                 cover_base_idx = page_basenames.index(cover_base)
                 cover_item_id = f"img{cover_base_idx+1}"
                 # print(f"using existing cover image {cover_item_id}")
-                cover_basename = f"{cover_base}.{image_format}"
+                cover_basename = image_name(cover_base, "original", plans[cover_base_idx]["original"][1], args)
                 # TODO use a compressed cover image at "{args.startup_dir}/cover.{cover_extension}"
                 cover_image_path = f"{args.full_pages_dir}/{cover_basename}"
             else:
@@ -2116,6 +2245,8 @@ def process_files_hocr2epubfxl(args):
         html_buf.write('const link = event.target.closest("a");\n')
         html_buf.write('if (!link) return;\n')
         html_buf.write('if (!link.href) return;\n')
+        html_buf.write('if (window.parent === window || !/\\.(xhtml|svg)$/.test(link.pathname)) return;\n')
+        html_buf.write('event.preventDefault();\n')
         html_buf.write('// Send message to parent frame before navigation\n')
         html_buf.write('window.parent.postMessage({\n')
         html_buf.write('type: "iframe-link-click",\n')
@@ -2152,12 +2283,14 @@ def process_files_hocr2epubfxl(args):
 
         # --- process pages in parallel and stream directly to ZIP ---
         def process_page_result(page_result):
-            svg_path, svg_data, img_path, img_data = page_result
+            svg_path, svg_data, compressed, lightness = page_result
+            lightness_values.append(lightness)
             zf.writestr(svg_path, svg_data, compress_type=zipfile.ZIP_DEFLATED)
-            if img_path and img_data:
+            for img_path, img_data in compressed.items():
                 zf.writestr(img_path, img_data, compress_type=zipfile.ZIP_STORED)
             svg_path_list.append(svg_path)
             svg_data_list.append(svg_data)
+        lightness_values = []
         svg_path_list = []
         svg_data_list = []
         max_workers = args.jobs
@@ -2172,7 +2305,7 @@ def process_files_hocr2epubfxl(args):
                     tqdm(total=len(hocrfiles), unit="p", ncols=80) as progress_bar,
                 ):
                 for idx, hocrfile in enumerate(hocrfiles):
-                    page_result = process_page(hocrfile, args)
+                    page_result = process_page(hocrfile, args, plans[idx])
                     process_page_result(page_result)
                     progress_bar.update(1)
         else:
@@ -2182,7 +2315,7 @@ def process_files_hocr2epubfxl(args):
                     ProcessPoolExecutor(max_workers=max_workers) as executor,
                     tqdm(total=len(hocrfiles), unit="p", ncols=80) as progress_bar,
                 ):
-                futures = {executor.submit(try_process_page, f, args): i for i, f in enumerate(hocrfiles)}
+                futures = {executor.submit(try_process_page, f, args, plans[i]): i for i, f in enumerate(hocrfiles)}
                 for future in as_completed(futures):
                     idx = futures[future]
                     ok, result = future.result()
@@ -2291,17 +2424,6 @@ def process_files_hocr2epubfxl(args):
         html_buf.write(b'user-select: none;\n')
         html_buf.write(b'}\n')
         html_buf.write(ocr_layer_css(args.text_html_relative_word_positions).encode("ascii"))
-        html_buf.write(b'@media (prefers-color-scheme: dark) {\n')
-        # TODO why not `hue-rotate(180deg)`
-        # html_buf.write(b'div.page { filter: invert(); }\n')
-        html_buf.write(b'div.page { filter: invert() hue-rotate(180deg); }\n')
-        html_buf.write(b'}\n')
-
-        # enable darkmode via darkreader
-        html_buf.write(b':root[data-darkreader-scheme="dark"] div.page {\n')
-        html_buf.write(b'filter: invert() hue-rotate(180deg);\n')
-        html_buf.write(b'}\n')
-
         html_buf.write(b'div.p, div.p > div, span {\n')
         html_buf.write(b'font-family: monospace;\n')
         html_buf.write(b'font-variant-ligatures: none;\n')
@@ -2349,14 +2471,12 @@ def process_files_hocr2epubfxl(args):
             html_buf.write(b'// ]]>\n</script>\n')
         html_buf.write(b"</head>\n")
         html_buf.write(b"<body>\n")
-        # xml_header = b'<?xml version="1.0" encoding="UTF-8"?>\n'
         for svg_idx, svg_path in enumerate(svg_path_list):
             html_buf.write(b"<!-- " + os.path.basename(svg_path).encode("utf8") + b"-->\n")
             svg_data = svg_data_list[svg_idx]
             # svg_data = svg_data.replace(b'xlink:href="', b'xlink:href="' + args.full_pages_dir.encode("utf8") + b'/')
-            # no. chromium ignores extra xml processing instructions in the html body
-            # if svg_data.startswith(xml_header):
-            #     svg_data = svg_data[len(xml_header):]
+            # Embedded SVG must not introduce another XML declaration.
+            svg_data = re.sub(rb"^<\?xml .*?\?>\s*", b"", svg_data)
             svg_data = re.sub(rb".*<body>\n(.*)</body>.*", rb"\1", svg_data, flags=re.DOTALL)
             if svg_idx > 0:
                 pattern = rb'<script type="application/javascript" class="pragma-once">.*?</script>'
@@ -2388,8 +2508,9 @@ def process_files_hocr2epubfxl(args):
             a = b'<link rel="canonical" href="' + allpages_canonical_url.encode("utf8") + b'"/>'
             b = b'<link rel="canonical" href="' + fulltext_canonical_url.encode("utf8") + b'"/>'
             text_html_data = text_html_data.replace(a, b, 1)
+        text_html_data = text_html_data.replace(unindent(PAGE_IMAGES_JS).encode(), b"")
         # remove all images
-        text_html_data = re.sub(rb'<img.+?>', b"", text_html_data)
+        text_html_data = re.sub(rb'<(?:img|image)\s[^>]*>', b"", text_html_data)
         # remove page positions
         text_html_data = re.sub(rb'<div class="page([^"]*)" id="(.*?)" style=".+?">', rb'<div class="page\1" id="\2">', text_html_data)
         # remove paragraph positions
@@ -2491,6 +2612,16 @@ def process_files_hocr2epubfxl(args):
 
         # reader: split pages view
         reader_html_data = importlib.resources.read_binary("hocr", "data/svg-ebook-reader.html")
+        # Percentages follow the reader's page order. Appended documents have no scan.
+        lightness_info = {
+            "lower": args.lightness_threshold_lower,
+            "upper": args.lightness_threshold_upper,
+            "pages": lightness_values + [None] * len(appended_page_path_list),
+        }
+        reader_html_data = reader_html_data.replace(
+            b'{"pages":[]}', json.dumps(lightness_info).encode("ascii"), 1
+        )
+        reader_html_data = reader_html_data.replace(b"/* READER_QUERY_JS */", unindent(READER_QUERY_JS).encode())
         # reader_html_data = importlib.resources.read_binary("hocr", f"data/{args.text_format}-ebook-reader.html")
         reader_html_data = reader_html_data.replace(
             b"const svgFiles = [ /* TODO */ ];",
@@ -2531,9 +2662,10 @@ def process_files_hocr2epubfxl(args):
             reader_html_data = reader_html_data.replace(a, b, 1)
 
         # fix allpages path
-        a = b'<a href="OEBPS/allpages.xhtml"'
-        b = b'<a href="' + args.aggregate_dir.encode("utf8") + b'/allpages.xhtml"'
-        reader_html_data = reader_html_data.replace(a, b, 1)
+        # NOTE we preserve query strings after "allpages.xhtml"
+        a = b'<a href="OEBPS/allpages.xhtml'
+        b = b'<a href="' + args.aggregate_dir.encode("utf8") + b'/allpages.xhtml'
+        reader_html_data = reader_html_data.replace(a, b)
 
         # fix fulltext path
         a = b'<a href="OEBPS/fulltext.xhtml"'
@@ -2729,6 +2861,23 @@ if __name__ == '__main__':
         help="scale resampling algorithm",
     )
 
+    parser.add_argument(
+        "--lightness-threshold-lower", type=float, metavar="PERCENT",
+        help="pages below this lightness are dark (default: 40, or 100 minus the upper threshold)",
+    )
+    parser.add_argument(
+        "--lightness-threshold-upper", type=float, metavar="PERCENT",
+        help="pages above this lightness are light (default: 60, or 100 minus the lower threshold)",
+    )
+    parser.add_argument(
+        "--lightness-threshold", type=float, metavar="PERCENT",
+        help="set either edge of a neutral range symmetric around 50 percent",
+    )
+    for marker in ("light-mode", "dark-mode", "high-contrast"):
+        parser.add_argument(
+            f"--{marker}-marker", default=marker,
+            help=f"source filename marker for {marker} images (default: %(default)s)",
+        )
     parser.add_argument(
         '--image-color-levels', # args.image_color_levels
         help='adjust image color levels to increase contrast. format: {low_threshold}x{high_threshold}. default: 0x100. example: 20x80',
@@ -3326,6 +3475,19 @@ if __name__ == '__main__':
     )
 
     args = parser.parse_args()
+    lower, upper = args.lightness_threshold_lower, args.lightness_threshold_upper
+    if args.lightness_threshold is not None:
+        if lower is not None or upper is not None:
+            parser.error("--lightness-threshold cannot be combined with explicit lower or upper thresholds")
+        lower, upper = sorted((args.lightness_threshold, 100 - args.lightness_threshold))
+    if lower is None:
+        lower = 40 if upper is None else 100 - upper
+    if upper is None:
+        upper = 100 - lower
+    if not 0 <= lower <= upper <= 100:
+        parser.error("lightness thresholds must satisfy 0 <= lower <= upper <= 100")
+    args.lightness_threshold_lower = lower
+    args.lightness_threshold_upper = upper
 
     infiles = []
     for pattern in args.infiles:
