@@ -119,3 +119,28 @@ class TestMatchWords:
             [{'text': 'Hello'}],
             [{'text': 'World'}],
         ]
+
+
+@pytest.mark.parametrize('ending', ['', '\n'])
+@pytest.mark.parametrize('highlighted, left', [
+    ('Hello {{{world}}}', 50),
+    ('{{{Hello}}} world', 0),
+])
+def test_find_matches_last_line(highlighted, left, ending):
+    from io import BytesIO
+
+    from hocr.fts import find_matches
+    from hocr.searching import hocr_get_page_lookup_table
+
+    hocr = BytesIO(b'''<html><body>
+        <div class="ocr_page" title="bbox 0 0 120 40">
+          <p class="ocr_par"><span class="ocr_line">
+            <span class="ocrx_word" title="bbox 0 1 40 12">Hello</span>
+            <span class="ocrx_word" title="bbox 50 1 90 12">world</span>
+          </span></p>
+        </div>
+    </body></html>''')
+    table = hocr_get_page_lookup_table(hocr)
+    [[match]] = find_matches(table, hocr, highlighted + ending)
+    assert match['text'] == highlighted
+    assert match['par'][0]['boxes'][0]['l'] == left
