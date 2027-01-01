@@ -185,9 +185,6 @@ def find_matches(lookup_table, hocrfp, text, es_whitespace_fixup_required=False,
     page_number = 0
 
     if es_whitespace_fixup_required:
-        if not text.endswith('\n'):
-            text += '\n'
-
         # There might be faster ways of doing this (e.g. read the _searchtext
         # file and count the amount of 'whitespace' bytes)
         done = False
@@ -209,7 +206,7 @@ def find_matches(lookup_table, hocrfp, text, es_whitespace_fixup_required=False,
 
 
     # For every line in the highlighted text, let's find matches...
-    for line in text[:-1].split('\n'):
+    for line in text.split('\n'):
         # Line should contain both pre_tag and post_tag
         contains_left_match = pre_tag in line
         contains_right_match = post_tag in line
