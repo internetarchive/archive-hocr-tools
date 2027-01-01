@@ -847,8 +847,7 @@ def get_text_data_xhtml(
     # EPUB3 supports XHTML5
     html_buf.write('<?xml version="1.0" encoding="UTF-8"?>\n')
     html_buf.write('<!DOCTYPE html>\n')
-    # TODO set metadata: lang
-    html_buf.write(f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">\n')
+    html_buf.write(f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{args.doc_language}" lang="{args.doc_language}">\n')
     html_buf.write('<head>\n')
     html_buf.write(viewport_meta(page_w, page_h))
     # set metadata: title
