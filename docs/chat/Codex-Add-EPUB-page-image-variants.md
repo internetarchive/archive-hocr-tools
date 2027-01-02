@@ -1385,3 +1385,276 @@ The reader now uses the matching variant when available. Otherwise, it uses the 
 The 40–60% neutral range and high-contrast behavior remain unchanged.
 
 All generator and Chromium checks passed.
+
+> for the "opposite-variant fallback", i have found a better solution, by replacing the CSS filter `invert() hue-rotate(180deg)` with `invert() grayscale()` (or `grayscale() invert()`, i guess both filter chains have the same performance...). this is better, because no colors (grayscale) are better than wrong colors (`invert() hue-rotate(180deg)`). also, in dark mode, my human eyes prefer low-saturation colors (or no colors at all) (aka "high contrast"), see also docs/chat/ChatGPT-Nighttime-Color-Vision-20270101-2048.md
+>
+> so the decision tree should look something like this:
+>
+> - original page image is light + reader is in light mode = show the original image
+> - original page image is light + reader is in dark mode = show the original image with `filter: invert() grayscale()`
+> - original page image is light + reader is in dark mode + there is a dark-mode variant of the page image = show the dark-mode variant of the page image
+> - original page image is dark + reader is in light mode + there is a light-mode variant of the page image = show the light-mode variant of the page image
+> - original page image is light + reader is in dark mode + there is a light-mode variant of the page image = show the dark-mode variant of the page image with `filter: invert() grayscale()`
+> - reader is in original mode = show the original image (but still allow fine-tuning of colors via the `contrast` and `grayscale` parameters, see below)
+>
+> in high-contrast mode (toggle: hotkey "C", valueless query parameter "c"), if no "high-contrast" variant image exists, then the original page image should be transformed with the CSS filter `grayscale(1) contrast(2)` (to remove colors and increase the contrast from darkgray to black and from lightgray to white). this works for simple page images (plain colors, no photographs), so i dont have to waste disk space for the variant images.
+>
+> in future versions, i want to expose the grayscale and contrast parameters to the GUI, so the user can change the default `grayscale(1)` filter to something like `grayscale(0.5)` or `grayscale(0.8)`, and so the user can change the default `contrast(2)` filter to something like `contrast(1.5)` or `contrast(4)`. these custom grayscale and contrast values should be stored as a query parameter like `g=0.5` and `c=1.5` (for contrast, the noop filter is `contrast(1)`, and values below 1 make no sense) (for grayscale, only values between 0 and 1 make sense). currently this should be supported by setting these values via query string parameters ("headless" interface, no GUI controls for now)
+
+<details><summary>6 previous messages</summary>
+
+> I’ll check the current image-selection and URL code, then add `C`, `c`, `c=…`, and `g=…` to the reader and standalone pages. I’m interpreting the light-only example as using the available light variant with grayscale inversion when no dark variant exists.
+>
+> <details><summary>Ran 3 commands</summary>
+>
+> - Ran `sed -n '636,789p' bin/hocr-to-epub-fxl; grep -nE 'stateQuery|theme|Theme|shiftKey|Print View|turnPage|reader-' hocr/data/svg-ebook-reader.html; grep -nE 'contrast|grayscale|hue-rotate|stateQuery' bin/hocr-to-epub-fxl | head -32; head -15 docs/chat/ChatGPT-Nighttime-Color-Vision-20270101-2048.md; cat /tmp/genlight`
+> - Ran `sed -n '289,308p' hocr/data/svg-ebook-reader.html; grep -nE 'lightness|threshold|allpages.xhtml\?' bin/hocr-to-epub-fxl | tail -22; tail -37 tests/test_hocr_to_epub_fxl.py; git status --short -- bin/hocr-to-epub-fxl hocr/data/svg-ebook-reader.html tests/test_hocr_to_epub_fxl.py; ls /tmp/lightfx/*.hocr`
+> - Ran `sed -n '695,723p' bin/hocr-to-epub-fxl; grep -nE 'allpages.xhtml|hue-rotate|grayscale\(' bin/hocr-to-epub-fxl | head -22; cat /tmp/hpy /tmp/pwpy`
+>
+> </details>
+>
+> I’ll keep `h` working for old bookmarks and write `c` in new URLs. Bare `c` will prefer a supplied high-contrast image. Explicit filter values will use CSS so a preprocessed image doesn’t override the requested settings.
+>
+> <details><summary>Ran 2 commands</summary>
+>
+> - Ran `cat >/tmp/contrastedit.py <<'PY'
+> from pathlib import Path
+> p=Path('bin/hocr-to-epub-fxl')
+> s=p.read_text().replace('  const highContrast = params.has("h") || params.get("contrast") === "high";','''  function numericParam(key, min, max) {
+>     const raw = params.get(key);
+>     if (!raw?.trim()) return null;
+>     const value = Number(raw);
+>     return Number.isFinite(value) && value >= min && value <= max ? value : null;
+>   }
+>
+>   const grayscale = numericParam("g", 0, 1);
+>   const customContrast = numericParam("c", 1, Infinity);
+>   // A bare c prefers precomputed variants. Numeric values request CSS filters.
+>   const preset = params.get("c") === "" || params.has("h") || params.get("contrast") === "high";
+>   let contrast = customContrast ?? (preset ? "auto" : null);
+>
+>   function toggleContrast() {
+>     contrast = contrast > 1 || contrast === "auto" ? null : (customContrast > 1 ? customContrast : "auto");
+>   }''')
+> s=s.replace('    const flags = [page, mode, highContrast && "h", spread && "s"].filter(Boolean);','''    const c = contrast === "auto" ? "c" : contrast !== null && "c=" + contrast;
+>     const flags = [page, mode, c, grayscale !== null && "g=" + grayscale, spread && "s"].filter(Boolean);''')
+> s=s.replace('    const high = printing || highContrast;', '''    const high = printing || contrast === "auto" || contrast > 1;
+>     const usePreset = high && grayscale === null && (contrast === "auto" || contrast === null);''')
+> a=s.index('      let path = paths.original;')
+> b=s.index('      const attr = image.localName',a)
+> s=s[:a]+'''      let path = paths.original;
+>       let invert = false;
+>       let applyContrast = high;
+>       if (mode !== "original") {
+>         const suffix = high ? "-high" : "";
+>         const matching = paths[mode + suffix];
+>         const reverse = paths[opposite + suffix];
+>         if ((!high || usePreset) && (matching || reverse)) {
+>           path = matching || reverse;
+>           invert = !matching;
+>           applyContrast = false;
+>         } else {
+>           invert = image.dataset.originalTheme === opposite;
+>         }
+>       }
+>       const filters = [];
+>       if (invert) filters.push("invert()");
+>       const gray = grayscale ?? (invert || applyContrast ? 1 : 0);
+>       if (gray) filters.push("grayscale(" + gray + ")");
+>       if (applyContrast) filters.push("contrast(" + (contrast > 1 ? contrast : 2) + ")");
+>       image.style.filter = filters.join(" ") || "none";
+> '''+s[b:]
+> s=s.replace('      if (event.key.toLowerCase() !== "l" || event.defaultPrevented ||','''      const key = event.key.toLowerCase();
+>       if (!["l", "c"].includes(key) || event.repeat || event.defaultPrevented ||''').replace('      cycleTheme();\n      replaceQuery','      if (key === "l") cycleTheme();\n      else toggleContrast();\n      replaceQuery')
+> s=s.replace('''      const next = event.data.theme;
+>       if (next === theme || !["l", "d", "o"].includes(next)) return;
+>       theme = next;''','''      const {theme: next, contrast: value} = event.data;
+>       if (!["l", "d", "o"].includes(next)) return;
+>       if (value !== null && value !== "auto" && !(Number.isFinite(value) && value >= 1)) return;
+>       if (next === theme && value === contrast) return;
+>       theme = next;
+>       contrast = value;''')
+> s=s.replace('"e", "d", "l"].includes(key)', '"e", "d", "l", "c"].includes(key)').replace('    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && key !== "l")) return;', '''    const toggle = key === "l" || key === "c";
+>     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+>         (event.shiftKey && !toggle) || (event.repeat && toggle)) return;''')
+> p.write_text(s)
+> p=Path('hocr/data/svg-ebook-reader.html')
+> s=p.read_text().replace('allpages.xhtml?l&amp;h','allpages.xhtml?l&amp;c').replace("theme: theme || systemTheme()}","theme: theme || systemTheme(), contrast}").replace("    else if (key === 'l') {\n      cycleTheme();","    else if (key === 'l' || key === 'c') {\n      if (key === 'l') cycleTheme();\n      else toggleContrast();")
+> s=s.replace('''    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.shiftKey && e.key !== "L")) return;
+>     if (e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
+>     const key = e.key.toLowerCase();''','''    const key = e.key.toLowerCase();
+>     const toggle = key === 'l' || key === 'c';
+>     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
+>         (e.shiftKey && !toggle) || (e.repeat && toggle)) return;
+>     if (e.target.isContentEditable || e.target.closest('input, textarea, select')) return;''')
+> p.write_text(s)
+> p=Path('tests/test_hocr_to_epub_fxl.py')
+> p.write_text(p.read_text().replace('allpages.xhtml?l&h','allpages.xhtml?l&c'))
+> PY
+> python /tmp/contrastedit.py; git diff --check; bash /tmp/genlight; bash /tmp/genlight --text-format svg -o /tmp/lightfx/svg; $(cat /tmp/hpy) -m unittest discover -s tests -p test_hocr_to_epub_fxl.py 2>&1 | tail -10; grep -n 'contrast\|toggle' hocr/data/svg-ebook-reader.html | tail -12`
+> - Ran `grep -n 'contrast\|toggle' hocr/data/svg-ebook-reader.html | tail -12; git diff --stat; $(cat /tmp/hpy) -m unittest discover -s tests -p test_hocr_to_epub_fxl.py 2>&1 | tail -12; grep -n 'reader-theme\|const preset' /tmp/lightfx/book/index.xhtml`
+>
+> </details>
+>
+> The generator tests pass. I’ll now check the rendered filters and image URLs in Chromium, including `C` from inside an iframe, custom settings in original mode, and whether toggling preserves the fitted page and browser history.
+>
+> <details><summary>Ran 3 commands</summary>
+>
+> - Ran `cat >/tmp/checkcontrast.py <<'PY'
+> from playwright.sync_api import sync_playwright
+> import shutil
+> with sync_playwright() as pw:
+>  b=pw.chromium.launch(executable_path=shutil.which("chromium"),args=['--no-sandbox'])
+>  for folder,ext in [('book','xhtml'),('svg','svg')]:
+>   p=b.new_page(color_scheme='dark')
+>   errors=[]
+>   p.on('pageerror',lambda e: errors.append(str(e)))
+>   p.set_default_timeout(3000)
+>   base='file:///tmp/lightfx/'+folder+'/'
+>   def check(frame,name,filters):
+>    frame.wait_for_function("""([name,filters])=>{
+>     const i=document.querySelector('[data-images]');
+>     return i && (i.getAttribute('src')||i.getAttribute('href')||'').endsWith('/'+name) && i.style.filter===filters
+>    }""",arg=[name,filters])
+>   for n,q,name,filters in [
+>    (2,'d','2.webp','invert() grayscale(1)'),
+>    (6,'d','6.light-mode.webp','invert() grayscale(1)'),
+>    (7,'l','7.dark-mode.webp','invert() grayscale(1)'),
+>    (3,'d','3.dark-mode.webp','none'),
+>    (3,'l&c','3.light-mode.high-contrast.png','none'),
+>    (3,'d&c','3.light-mode.high-contrast.png','invert() grayscale(1)'),
+>    (2,'d&c','2.webp','invert() grayscale(1) contrast(2)'),
+>    (3,'o&c=1.5&g=0.5','3.webp','grayscale(0.5) contrast(1.5)'),
+>    (3,'o&g=0.8','3.webp','grayscale(0.8)'),
+>    (3,'o&g=1.1&c=0.9','3.webp','none'),
+>    (2,'d&g=0','2.webp','invert()'),
+>    (3,'o&c','3.webp','grayscale(1) contrast(2)')]:
+>    print(ext,n,q,flush=True)
+>    p.goto(base+'w/'+str(n)+'.'+ext+'?'+q)
+>    check(p.main_frame,name,filters)
+>   p.keyboard.press('C')
+>   check(p.main_frame,'3.webp','none')
+>   p.goto(base+'index.xhtml?2&d&g=0.5&c=1.5&s')
+>   f=p.frames[1]
+>   check(f,'2.webp','invert() grayscale(0.5) contrast(1.5)')
+>   f.evaluate('window.initialDocument=document')
+>   length=p.evaluate('history.length')
+>   f.locator('body, svg').first.press('c')
+>   check(f,'2.webp','invert() grayscale(0.5)')
+>   assert p.url.endswith('?2&d&g=0.5&s'),p.url
+>   p.keyboard.press('C')
+>   check(f,'2.webp','invert() grayscale(0.5) contrast(1.5)')
+>   check(p.frames[2],'3.webp','grayscale(0.5) contrast(1.5)')
+>   assert f.evaluate('window.initialDocument===document')
+>   assert p.evaluate('history.length')==length
+>   assert p.url.endswith('?2&d&c=1.5&g=0.5&s'),p.url
+>   p.goto(base+'index.xhtml?3&l&h')
+>   check(p.frames[1],'3.light-mode.high-contrast.png','none')
+>   assert p.url.endswith('?3&l&c')
+>   assert not errors,errors
+>   p.close()
+> PY
+> grep -n 'filter =\|const grayscale' /tmp/lightfx/book/w/2.xhtml |cut -c1-120`
+> - Ran `$(cat /tmp/pwpy) /tmp/checkcontrast.py`
+> - Ran `git diff --check; git diff -- bin/hocr-to-epub-fxl | head -105`
+>
+> </details>
+</details>
+
+Implemented the new image-selection logic and contrast controls.
+
+- Opposite-theme variants are used with `invert() grayscale(1)` when the matching variant is missing.
+- **C** toggles high contrast, preferring existing high-contrast variants and otherwise applying `grayscale(1) contrast(2)` to the original.
+- **L** continues cycling color themes.
+- Original mode supports custom grayscale and contrast settings.
+
+### URL parameters
+
+| Example | Effect |
+|---|---|
+| `?123&d&c` | Dark mode, high contrast |
+| `?123&d&g=0.8` | Dark mode, 80% grayscale |
+| `?123&l&c=4` | Light mode, 4× contrast |
+| `?123&o&g=0.5&c=1.5` | Original image, 50% grayscale, 1.5× contrast |
+
+Grayscale accepts values from 0 to 1. Contrast accepts values of 1 or higher. Invalid values are ignored.
+
+Existing `h` bookmarks remain supported. No GUI controls were added.
+
+Verified in Chromium with XHTML and SVG pages, including standalone pages, spreads, hotkeys, and browser history. All tests passed.
+
+> what i was trying to say with
+>
+> > in dark mode, my human eyes prefer low-saturation colors
+>
+> is that
+>
+> - the viewer in dark mode should enable high-contrast by default (so hitting "C" in darkmode disables high-contrast)
+> - the viewer in light mode should disable high-contrast by default (so hitting "C" in lightmode enables high-contrast)
+>
+> a bug in the current version: if the viewer is in dark mode, and a light-mode variant exists, and the user enables high-contrast, then the viewer uses the original page image (with filters: invert + grayscale + contrast), but instead of the original page image it should use the light-mode variant. only in the "original color mode" it should use the original page image
+
+<details><summary>2 previous messages</summary>
+
+> I’ll make contrast follow the active theme by default and fix the fallback so high contrast uses the available light or dark variant before the original. I’ll also check that turning contrast off in dark mode survives navigation and reloads.
+>
+> <details><summary>Edited a file, ran 4 commands</summary>
+>
+> - Ran `sed -n '650,773p' bin/hocr-to-epub-fxl; grep -nE 'contrast|cycleTheme|systemTheme|stateQuery' hocr/data/svg-ebook-reader.html; cat /tmp/genlight; ls /tmp/lightfx/*.hocr`
+> - Wrote `./bin/hocr-to-epub-fxl` (+24 -11)
+> - Ran `bash /tmp/genlight; bash /tmp/genlight --text-format svg -o /tmp/lightfx/svg; git diff --check; $(cat /tmp/hpy) -m unittest discover -s tests -p test_hocr_to_epub_fxl.py 2>&1 | tail -5`
+> - Ran `sed '/  for n,q,name,filters/,$d' /tmp/checkcontrast.py >/tmp/checkdefaults.py
+> cat >>/tmp/checkdefaults.py <<'PY'
+>   high='invert() grayscale(1) contrast(2)'
+>   normal='invert() grayscale(1)'
+>   p.goto(base+'index.xhtml?6')
+>   check(p.frames[1],'6.light-mode.webp',high)
+>   p.frames[1].locator('body, svg').first.press('c')
+>   check(p.frames[1],'6.light-mode.webp',normal)
+>   assert p.url.endswith('?6&c=1'),p.url
+>   p.reload()
+>   check(p.frames[1],'6.light-mode.webp',normal)
+>   p.locator('#nextPage').click()
+>   check(p.frames[1],'7.dark-mode.webp','none')
+>   p.keyboard.press('C')
+>   check(p.frames[1],'7.dark-mode.webp','grayscale(1) contrast(2)')
+>   p.keyboard.press('l')
+>   check(p.frames[1],'7.dark-mode.webp',normal)
+>   p.keyboard.press('l')
+>   check(p.frames[1],'7.webp','none')
+>   p.goto(base+'index.xhtml?6')
+>   p.emulate_media(color_scheme='light')
+>   check(p.frames[1],'6.light-mode.webp','none')
+>   p.keyboard.press('c')
+>   check(p.frames[1],'6.light-mode.webp','grayscale(1) contrast(2)')
+>   for n,q,name,filters in [
+>    (6,'d&c','6.light-mode.webp',high),
+>    (6,'d&c=1.5&g=0.5','6.light-mode.webp','invert() grayscale(0.5) contrast(1.5)'),
+>    (3,'d','3.light-mode.high-contrast.png',normal),
+>    (3,'l','3.light-mode.webp','none'),
+>    (3,'o&c','3.webp','grayscale(1) contrast(2)'),
+>    (8,'d','8.light-mode.webp',high)]:
+>    p.goto(base+'w/'+str(n)+'.'+ext+'?'+q)
+>    check(p.main_frame,name,filters)
+>   p.keyboard.press('c')
+>   check(p.main_frame,'8.light-mode.webp',normal)
+>   assert not errors,errors
+>   print(ext,'passed')
+> PY
+> head -16 /tmp/checkdefaults.py`
+> - Ran `$(cat /tmp/pwpy) /tmp/checkdefaults.py`
+>
+> </details>
+</details>
+
+Fixed both issues.
+
+- **Dark mode:** High contrast is enabled by default. Press **C** to disable it.
+- **Light mode:** High contrast is disabled by default. Press **C** to enable it.
+- **Original mode:** Original colors are preserved by default.
+
+When a high-contrast variant is missing, CSS filters now apply to the available themed variant, including an inverted opposite-theme variant. The original image is used only in original mode or when no suitable variant exists.
+
+The URL parameter `c=1` explicitly disables high contrast in dark mode.
+
+Verified in Chromium with both XHTML and SVG pages. All tests passed.

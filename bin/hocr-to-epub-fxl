@@ -649,11 +649,36 @@ def image_attributes(paths, page_lightness, args, attr):
 READER_QUERY_JS = """
   const scheme = matchMedia("(prefers-color-scheme: dark)");
   const params = new URLSearchParams(location.search);
-  const highContrast = params.has("h") || params.get("contrast") === "high";
+  function numericParam(key, min, max) {
+    const raw = params.get(key);
+    if (!raw?.trim()) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= min && value <= max ? value : null;
+  }
+
+  const grayscale = numericParam("g", 0, 1);
+  const customContrast = numericParam("c", 1, Infinity);
+  // A bare c prefers precomputed variants. Numeric values request CSS filters.
+  const preset = params.get("c") === "" || params.has("h") || params.get("contrast") === "high";
+  let contrast = customContrast ?? (preset ? "auto" : null);
+
   let theme = ["l", "d", "o"].find(flag => params.has(flag)) || "";
 
   function systemTheme() {
     return scheme.matches ? "d" : "l";
+  }
+
+  // An absent c follows the theme. c=1 explicitly disables dark-mode contrast.
+  function highContrast() {
+    if (contrast === null) return (theme || systemTheme()) === "d";
+    return contrast === "auto" || contrast > 1;
+  }
+
+  function toggleContrast() {
+    const dark = (theme || systemTheme()) === "d";
+    if (highContrast()) contrast = dark ? 1 : null;
+    else if (customContrast > 1) contrast = customContrast;
+    else contrast = dark ? null : "auto";
   }
 
   function cycleTheme() {
@@ -663,7 +688,8 @@ READER_QUERY_JS = """
   }
 
   function stateQuery(page, mode, spread) {
-    const flags = [page, mode, highContrast && "h", spread && "s"].filter(Boolean);
+    const c = contrast === "auto" ? "c" : contrast !== null && "c=" + contrast;
+    const flags = [page, mode, c, grayscale !== null && "g=" + grayscale, spread && "s"].filter(Boolean);
     return flags.length ? "?" + flags.join("&") : "";
   }
 
@@ -695,25 +721,35 @@ PAGE_IMAGES_JS = """
 """ + READER_QUERY_JS + """
   function selectImages(printing = false) {
     const mode = printing ? "light" : {l: "light", d: "dark", o: "original"}[theme || systemTheme()];
-    const high = printing || highContrast;
+    const high = printing || highContrast();
+    const usePreset = high && grayscale === null && !(contrast > 1);
     for (const image of document.querySelectorAll("[data-images]")) {
       const paths = JSON.parse(image.dataset.images);
       const opposite = mode === "dark" ? "light" : "dark";
       let path = paths.original;
       let invert = false;
-      if (mode === "light" || mode === "dark") {
-        if (high && paths[mode + "-high"]) {
-          path = paths[mode + "-high"];
-        } else if (high && paths[opposite + "-high"]) {
-          path = paths[opposite + "-high"];
-          invert = true;
-        } else if (paths[mode]) {
-          path = paths[mode];
+      let applyContrast = high;
+      if (mode !== "original") {
+        const matchingHigh = paths[mode + "-high"];
+        const reverseHigh = paths[opposite + "-high"];
+        if (usePreset && (matchingHigh || reverseHigh)) {
+          path = matchingHigh || reverseHigh;
+          invert = !matchingHigh;
+          applyContrast = false;
+        } else if (paths[mode] || paths[opposite]) {
+          // Apply CSS contrast to the themed scan, even for custom filter values.
+          path = paths[mode] || paths[opposite];
+          invert = !paths[mode];
         } else {
           invert = image.dataset.originalTheme === opposite;
         }
       }
-      image.style.filter = invert ? "invert() hue-rotate(180deg)" : "none";
+      const filters = [];
+      if (invert) filters.push("invert()");
+      const gray = grayscale ?? (invert || applyContrast ? 1 : 0);
+      if (gray) filters.push("grayscale(" + gray + ")");
+      if (applyContrast) filters.push("contrast(" + (contrast > 1 ? contrast : 2) + ")");
+      image.style.filter = filters.join(" ") || "none";
       const attr = image.localName === "image" ? "href" : "src";
       if (image.getAttribute(attr) !== path) image.setAttribute(attr, path);
     }
@@ -721,20 +757,25 @@ PAGE_IMAGES_JS = """
   document.addEventListener("DOMContentLoaded", () => selectImages());
   if (window.parent === window) {
     document.addEventListener("keydown", event => {
-      if (event.key.toLowerCase() !== "l" || event.defaultPrevented ||
+      const key = event.key.toLowerCase();
+      if (!["l", "c"].includes(key) || event.repeat || event.defaultPrevented ||
           event.altKey || event.ctrlKey || event.metaKey || event.target.isContentEditable ||
           event.target.closest("input, textarea, select")) return;
       event.preventDefault();
-      cycleTheme();
+      if (key === "l") cycleTheme();
+      else toggleContrast();
       replaceQuery(stateQuery(null, theme, params.has("s")));
       selectImages();
     });
   } else {
     window.addEventListener("message", event => {
       if (event.source !== window.parent || event.data?.type !== "reader-theme") return;
-      const next = event.data.theme;
-      if (next === theme || !["l", "d", "o"].includes(next)) return;
+      const {theme: next, contrast: value} = event.data;
+      if (!["l", "d", "o"].includes(next)) return;
+      if (value !== null && value !== "auto" && !(Number.isFinite(value) && value >= 1)) return;
+      if (next === theme && value === contrast) return;
       theme = next;
+      contrast = value;
       replaceQuery(stateQuery(null, theme, params.has("s")));
       selectImages();
     });
@@ -785,8 +826,10 @@ if (window.parent !== window && (window.name === "page1" || window.name === "pag
     const key = event.key.toLowerCase();
     const vertical = key === "arrowup" || key === "arrowdown";
     if (!(vertical && spread) &&
-        !["arrowleft", "arrowright", "s", "f", "e", "d", "l"].includes(key)) return;
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && key !== "l")) return;
+        !["arrowleft", "arrowright", "s", "f", "e", "d", "l", "c"].includes(key)) return;
+    const toggle = key === "l" || key === "c";
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+        (event.shiftKey && !toggle) || (event.repeat && toggle)) return;
     if (event.target.isContentEditable || event.target.closest("input, textarea, select")) return;
     event.preventDefault();
     if (!spread && (key === "e" || key === "d")) {

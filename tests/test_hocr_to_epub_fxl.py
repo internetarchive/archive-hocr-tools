@@ -53,7 +53,7 @@ class PageImageVariants(unittest.TestCase):
                 self.assertNotIn(b'data-images', epub.read('t/fulltext.xhtml'))
                 reader = ET.fromstring(epub.read('index.xhtml'))
                 links = {a.text: a.get('href') for a in reader.findall('.//{*}a')}
-                self.assertEqual(links['Print View'], 'x/allpages.xhtml?l&h')
+                self.assertEqual(links['Print View'], 'x/allpages.xhtml?l&c')
                 ET.fromstring(epub.read('x/allpages.xhtml'))
 
     def test_original_lightness_and_cached_threshold_change(self):

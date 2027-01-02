@@ -119,7 +119,7 @@
   <span id="totalPages"></span>
   <button id="toggleMode">Spread</button>
   <a href="OEBPS/allpages.xhtml">All Pages</a>
-  <a href="OEBPS/allpages.xhtml?l&amp;h">Print View</a>
+  <a href="OEBPS/allpages.xhtml?l&amp;c">Print View</a>
   <a href="OEBPS/fulltext.xhtml">Full Text</a>
 </div>
 
@@ -160,7 +160,7 @@
 
   // Keep the fitted document and its scroll position when only the image changes.
   function sendTheme(frame) {
-    frame.contentWindow.postMessage({type: 'reader-theme', theme: theme || systemTheme()}, '*');
+    frame.contentWindow.postMessage({type: 'reader-theme', theme: theme || systemTheme(), contrast}, '*');
   }
 
   function updateImages() {
@@ -290,17 +290,20 @@
   function turnPage(key) {
     if (key === 'arrowleft' || key === 's') prevPage();
     else if (key === 'arrowright' || key === 'f') nextPage();
-    else if (key === 'l') {
-      cycleTheme();
+    else if (key === 'l' || key === 'c') {
+      if (key === 'l') cycleTheme();
+      else toggleContrast();
       updateImages();
     } else return false;
     return true;
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.shiftKey && e.key !== "L")) return;
-    if (e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
     const key = e.key.toLowerCase();
+    const toggle = key === 'l' || key === 'c';
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
+        (e.shiftKey && !toggle) || (e.repeat && toggle)) return;
+    if (e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
     if (['arrowup', 'arrowdown', 'e', 'd'].includes(key)) {
       scrollReader(key === 'arrowup' || key === 'e');
     } else if (!turnPage(key)) return;
